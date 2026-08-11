@@ -27,6 +27,13 @@
 #define COL_BOARD_GLOW 0xFF76FFFFu
 #define COL_BARRIER 0xFFFFD600u
 #define COL_BARRIER_ACCENT 0xFF212121u
+#define COL_HURDLE_POST 0xFF78909Cu
+#define COL_HURDLE_POST_CAP 0xFFFFEA00u
+#define COL_HURDLE_RAIL 0xFFFFD600u
+#define COL_HURDLE_RAIL_STRIPE 0xFF212121u
+#define COL_HURDLE_BASE 0xFF455A64u
+#define COL_HURDLE_ARROW 0xFF00E5FFu
+#define COL_HURDLE_GLOW 0xFFFFF59Du
 #define COL_OVERHEAD 0xFFAA00FFu
 #define COL_OVERHEAD_POST 0xFF455A64u
 #define COL_OVERHEAD_LIGHT 0xFFFFF8E1u
@@ -1165,6 +1172,62 @@ static void draw_train_car(Framebuffer *fb, const CameraTransform *cam,
   }
 }
 
+/* Low jump hurdle: two posts, striped top rail, upward chevron hint. */
+static void draw_jump_hurdle(Framebuffer *fb, const CameraTransform *cam,
+                             const CamBasis *basis, Vec3 center, Vec3 half,
+                             float time) {
+  float postX = half.x - 0.07f;
+  float postHalfY = half.y * 0.88f;
+  float railY = center.y + half.y - 0.05f;
+  float baseY = center.y - half.y + 0.04f;
+  float frontZ = center.z + half.z * 0.72f;
+  float pulse = 0.82f + 0.18f * sinf(time * 6.0f + center.z * 0.4f);
+  int stripe;
+  uint32_t railGlow;
+
+  /* Weighted feet */
+  draw_box(fb, cam, basis, vec3(center.x, baseY, center.z),
+           vec3(half.x * 0.98f, 0.05f, half.z * 1.08f), COL_HURDLE_BASE);
+
+  /* Side posts */
+  draw_box(fb, cam, basis, vec3(center.x - postX, center.y, center.z),
+           vec3(0.07f, postHalfY, 0.07f), COL_HURDLE_POST);
+  draw_box(fb, cam, basis, vec3(center.x + postX, center.y, center.z),
+           vec3(0.07f, postHalfY, 0.07f), COL_HURDLE_POST);
+
+  /* Post caps */
+  draw_box(fb, cam, basis,
+           vec3(center.x - postX, center.y + postHalfY + 0.03f, center.z),
+           vec3(0.09f, 0.04f, 0.09f), COL_HURDLE_POST_CAP);
+  draw_box(fb, cam, basis,
+           vec3(center.x + postX, center.y + postHalfY + 0.03f, center.z),
+           vec3(0.09f, 0.04f, 0.09f), COL_HURDLE_POST_CAP);
+
+  /* Striped top rail — the part to jump over */
+  draw_box(fb, cam, basis, vec3(center.x, railY, center.z),
+           vec3(half.x * 1.06f, 0.07f, half.z * 0.82f), COL_HURDLE_RAIL);
+  for (stripe = 0; stripe < 5; stripe++) {
+    float sx = center.x - half.x * 0.82f + (float)stripe * half.x * 0.41f;
+    draw_box(fb, cam, basis, vec3(sx, railY, center.z),
+             vec3(half.x * 0.16f, 0.075f, half.z * 0.86f),
+             (stripe % 2 == 0) ? COL_HURDLE_RAIL_STRIPE : COL_HURDLE_RAIL);
+  }
+
+  railGlow = shade_color(COL_HURDLE_GLOW, pulse);
+  draw_box(fb, cam, basis, vec3(center.x, railY + 0.06f, center.z),
+           vec3(half.x * 1.02f, 0.025f, half.z * 0.55f), railGlow);
+
+  /* Upward chevron on the front face */
+  draw_box(fb, cam, basis, vec3(center.x, center.y + 0.06f, frontZ),
+           vec3(0.07f, 0.07f, 0.04f), COL_HURDLE_ARROW);
+  draw_box(fb, cam, basis, vec3(center.x - 0.11f, center.y - 0.04f, frontZ),
+           vec3(0.07f, 0.07f, 0.04f), COL_HURDLE_ARROW);
+  draw_box(fb, cam, basis, vec3(center.x + 0.11f, center.y - 0.04f, frontZ),
+           vec3(0.07f, 0.07f, 0.04f), COL_HURDLE_ARROW);
+  draw_box(fb, cam, basis, vec3(center.x, center.y - 0.12f, frontZ),
+           vec3(0.2f, 0.04f, 0.03f), shade_color(COL_HURDLE_ARROW, 0.75f));
+}
+
 static void draw_entity(Framebuffer *fb, const CameraTransform *cam,
                         const CamBasis *basis, const GameEntity *e,
                         float time) {
@@ -1196,13 +1259,7 @@ static void draw_entity(Framebuffer *fb, const CameraTransform *cam,
                       b.center.z),
                  vec3(0.1f, b.center.y * 0.7f, 0.1f), COL_BARRIER_ACCENT);
       } else if (e->variant == OBSTACLE_LOW_BARRIER) {
-        draw_box(fb, cam, basis, b.center, half, COL_BARRIER);
-        draw_box(fb, cam, basis,
-                 vec3(b.center.x, b.center.y + half.y * 0.35f, b.center.z),
-                 vec3(half.x * 1.02f, 0.07f, half.z * 1.05f), COL_BARRIER_ACCENT);
-        draw_box(fb, cam, basis,
-                 vec3(b.center.x, b.center.y - half.y * 0.35f, b.center.z),
-                 vec3(half.x * 1.02f, 0.05f, half.z * 0.95f), COL_BARRIER_ACCENT);
+        draw_jump_hurdle(fb, cam, basis, b.center, half, time);
       } else if (e->variant == OBSTACLE_OVERHEAD) {
         draw_box(fb, cam, basis, b.center, half, COL_OVERHEAD);
         draw_box(fb, cam, basis, vec3(laneX - 1.05f, 1.0f, e->positionZ),
