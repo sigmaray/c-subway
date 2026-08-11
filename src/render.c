@@ -298,8 +298,9 @@ static uint32_t lerp_color(uint32_t a, uint32_t b, float t) {
 }
 
 static uint32_t apply_fog(uint32_t color, float depth) {
-  float t = (depth - 28.0f) / 110.0f;
-  return lerp_color(color, FOG_COLOR, clampf(t, 0.0f, 0.82f));
+  /* Keep distant geometry readable: start fog later, ramp slowly, cap blend low. */
+  float t = (depth - 48.0f) / 165.0f;
+  return lerp_color(color, FOG_COLOR, clampf(t, 0.0f, 0.38f));
 }
 
 static int hash_u32(uint32_t id) {
