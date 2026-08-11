@@ -17,12 +17,17 @@
 #define COL_SUN 0xFFFFF59Du
 #define COL_SUN_GLOW 0xFFFFECB3u
 #define COL_CLOUD 0xFFFFFFFAu
-#define COL_PLAYER 0xFF00C853u
+#define COL_PLAYER 0xFFF5F5F5u
+#define COL_PLAYER_VEST 0xFF64B5F6u
+#define COL_PLAYER_SHIRT 0xFFE53935u
 #define COL_PLAYER_SKIN 0xFFFFCC80u
-#define COL_PLAYER_SHOE 0xFFFFEA00u
-#define COL_PLAYER_HAIR 0xFFFF3D00u
+#define COL_PLAYER_SHOE 0xFF43A047u
+#define COL_PLAYER_SHOE_ACCENT 0xFFE53935u
+#define COL_PLAYER_HAIR 0xFF5D4037u
 #define COL_PLAYER_PACK 0xFFE53935u
-#define COL_PLAYER_PANTS 0xFF263238u
+#define COL_PLAYER_PANTS 0xFF42A5F5u
+#define COL_PLAYER_CAP 0xFFE53935u
+#define COL_PLAYER_CAP_FRONT 0xFFFFFFFFu
 #define COL_BOARD 0xFF00E5FFu
 #define COL_BOARD_GLOW 0xFF76FFFFu
 #define COL_BARRIER 0xFFFFD600u
@@ -39,8 +44,11 @@
 #define COL_OVERHEAD_POST 0xFF546E7Au
 #define COL_OVERHEAD_LIGHT 0xFFFFF8E1u
 #define COL_OVERHEAD_BRACE 0xFF78909Cu
-#define COL_CRATE 0xFFEF6C00u
-#define COL_CRATE_STRIPE 0xFFFFD600u
+#define COL_CRATE 0xFF8D6E63u
+#define COL_CRATE_PLANK 0xFF6D4C41u
+#define COL_CRATE_STRIPE 0xFF5D4037u
+#define COL_BARRIER_METAL 0xFF546E7Au
+#define COL_BARRIER_LIGHT 0xFFFF5252u
 #define COL_TRAIN 0xFF00BCD4u
 #define COL_TRAIN_ACCENT 0xFFFF6D00u
 #define COL_TRAIN_WINDOW 0xFFE1F5FEu
@@ -77,10 +85,6 @@
 #define COL_BUILDING_ACCENT 0xFFFFEA00u
 #define COL_BUILDING_ACCENT_COOL 0xFF80D8FFu
 #define COL_BUILDING_ACCENT_WARM 0xFFFF80ABu
-#define COL_GRAFFITI_A 0xFFFF4081u
-#define COL_GRAFFITI_B 0xFF00E5FFu
-#define COL_GRAFFITI_C 0xFFFFEA00u
-#define COL_GRAFFITI_D 0xFF76FF03u
 #define COL_HUD 0xFFFFFFFFu
 #define COL_HUD_DIM 0xFFE0E7EFu
 #define COL_HUD_OUTLINE 0xFF0D1B2Au
@@ -93,15 +97,16 @@ static const uint32_t BUILDING_PALETTE[] = {
     0xFFFFAB91u, 0xFFFF80ABu, 0xFF80CBC4u, 0xFFB39DDBu, 0xFFFFE082u,
     0xFF4DD0E1u, 0xFFFF8A80u, 0xFF81D4FAu, 0xFFFFF3E0u};
 
+/* Subway Surfers metro palette — bold primaries with light stripe accents. */
 static const uint32_t TRAIN_BODY[] = {
     0xFFFF1744u, 0xFF00C853u, 0xFFFF6D00u, 0xFF2979FFu,
-    0xFF00BFA5u, 0xFFD50000u, 0xFF00B0FFu};
+    0xFFAA00FFu, 0xFFD50000u, 0xFF00B0FFu};
 static const uint32_t TRAIN_ACCENT[] = {
     0xFFFFF59Du, 0xFF1A237Eu, 0xFF40C4FFu, 0xFFFF4081u,
     0xFFFFD600u, 0xFFFFFFFFu, 0xFFFFAB40u};
-static const uint32_t GRAFFITI_PALETTE[] = {
-    COL_GRAFFITI_A, COL_GRAFFITI_B, COL_GRAFFITI_C, COL_GRAFFITI_D,
-    0xFFE040FBu, 0xFFFF6E40u, 0xFF18FFFFu};
+static const uint32_t TRAIN_ROOF[] = {
+    0xFF37474Fu, 0xFF37474Fu, 0xFF455A64u, 0xFF37474Fu,
+    0xFF455A64u, 0xFF37474Fu, 0xFF455A64u};
 
 typedef struct CameraTransform {
   Vec3 position;
@@ -800,8 +805,7 @@ static void draw_building(Framebuffer *fb, const CameraTransform *cam,
   }
   if (seedPos % 4 == 0) {
     draw_box(fb, cam, basis, vec3(x, h + 0.05f, z),
-             vec3(w * 0.48f, 0.08f, d * 0.48f),
-             GRAFFITI_PALETTE[seedPos % 7]);
+             vec3(w * 0.48f, 0.08f, d * 0.48f), accent);
   }
 }
 
@@ -885,8 +889,8 @@ static void draw_ground(Framebuffer *fb, const CameraTransform *cam,
   static const float LANE_DIRS[3] = {-1.0f, 0.0f, 1.0f};
   (void)state;
 
-  /* Lock repeating track pieces to world Z so sleepers don't swim with the camera. */
-  gridZ = (float)floor((double)((cam->position.z - 0.5f) / spacing)) * spacing;
+  /* Lock repeating track pieces to world Z (stripLen grid, no sub-snapping). */
+  gridZ = (float)floor((double)(cam->position.z / stripLen)) * stripLen;
 
   for (strip = 0; strip < 42; strip++) {
     float z0 = gridZ - (float)strip * stripLen;
@@ -908,26 +912,11 @@ static void draw_ground(Framebuffer *fb, const CameraTransform *cam,
       draw_box(fb, cam, basis, vec3(sx * 4.55f, 0.52f, zMid),
                vec3(0.08f, 0.05f, halfLen), COL_PLATFORM_EDGE);
       draw_box(fb, cam, basis, vec3(sx * 7.35f, 2.0f, zMid),
-               vec3(0.225f, 2.1f, halfLen), COL_WALL);
+               vec3(0.225f, 2.1f, halfLen * 0.98f), COL_WALL);
       draw_box(fb, cam, basis, vec3(sx * 7.35f, 0.65f, zMid),
-               vec3(0.24f, 0.14f, halfLen), COL_WALL_TRIM);
+               vec3(0.24f, 0.14f, halfLen * 0.98f), COL_WALL_TRIM);
       draw_box(fb, cam, basis, vec3(sx * 7.35f, 4.05f, zMid),
-               vec3(0.28f, 0.11f, halfLen), COL_WALL_CAP);
-      /* Graffiti patches on retaining walls */
-      {
-        int cell = (int)floor((double)(-zMid / stripLen));
-        uint32_t gcol = GRAFFITI_PALETTE[(cell * 3 + side + 7) % 7];
-        if ((cell + side) % 3 != 0) {
-          draw_box(fb, cam, basis, vec3(sx * 7.18f, 1.6f + (float)(cell % 3) * 0.35f, zMid),
-                   vec3(0.06f, 0.55f, halfLen * 0.55f), gcol);
-        }
-        if ((cell + side) % 4 == 0) {
-          draw_box(fb, cam, basis,
-                   vec3(sx * 7.18f, 2.8f, zMid - 0.4f),
-                   vec3(0.06f, 0.4f, 0.7f),
-                   GRAFFITI_PALETTE[(cell + 2) % 7]);
-        }
-      }
+               vec3(0.28f, 0.11f, halfLen * 0.98f), COL_WALL_CAP);
     }
 
     for (laneIdx = 0; laneIdx < 3; laneIdx++) {
@@ -979,7 +968,7 @@ static void draw_ground(Framebuffer *fb, const CameraTransform *cam,
 
 static void draw_player(Framebuffer *fb, const CameraTransform *cam,
                         const CamBasis *basis, const GameState *state) {
-  const float S = 1.48f; /* larger hero, Subway Surfers scale */
+  const float S = 1.48f;
   const PlayerState *p = &state->player;
   float bob = 0.0f;
   float py;
@@ -988,7 +977,9 @@ static void draw_player(Framebuffer *fb, const CameraTransform *cam,
   float legSwing = 0.0f;
   float px = p->position.x;
   float pz = p->position.z;
-  uint32_t bodyColor = COL_PLAYER;
+  uint32_t hoodie = COL_PLAYER;
+  uint32_t vest = COL_PLAYER_VEST;
+  uint32_t pants = COL_PLAYER_PANTS;
   bool sliding = player_is_sliding(p);
   bool recovering = player_is_board_recovering(p);
   bool invincible =
@@ -1014,14 +1005,16 @@ static void draw_player(Framebuffer *fb, const CameraTransform *cam,
   py = p->position.y + bob + ((boost || recovering) ? 0.12f * S : 0.0f);
 
   if (invincible) {
-    bodyColor = COL_INVINCIBLE;
+    hoodie = shade_color(COL_INVINCIBLE, 0.55f);
+    vest = COL_INVINCIBLE;
   } else if (boost || recovering) {
-    bodyColor = COL_BOOST;
+    hoodie = shade_color(COL_BOOST, 0.65f);
+    vest = COL_BOOST;
   } else if (sliding) {
-    bodyColor = shade_color(COL_PLAYER, 0.9f);
+    hoodie = shade_color(COL_PLAYER, 0.92f);
+    vest = shade_color(COL_PLAYER_VEST, 0.9f);
   }
 
-  /* Motion streaks while boosting — classic Subway Surfers feel */
   if (boost || recovering) {
     for (streak = 0; streak < 4; streak++) {
       float back = (0.55f + (float)streak * 0.45f) * S;
@@ -1034,42 +1027,20 @@ static void draw_player(Framebuffer *fb, const CameraTransform *cam,
   }
 
   bodyH = (sliding ? 0.42f : 0.62f) * S;
-  /* torso — one solid body block */
-  draw_box(fb, cam, basis,
-           vec3(px, py + (sliding ? 0.38f : 0.82f) * S, pz),
-           vec3(0.34f * S, bodyH * 0.5f, 0.26f * S), bodyColor);
-  /* backpack — single piece */
-  draw_box(fb, cam, basis,
-           vec3(px, py + (sliding ? 0.44f : 0.9f) * S, pz - 0.3f * S),
-           vec3(0.24f * S, 0.28f * S, 0.14f * S), COL_PLAYER_PACK);
-  /* head + hair as two simple blocks */
-  draw_box(fb, cam, basis,
-           vec3(px, py + (sliding ? 0.78f : 1.4f) * S, pz),
-           vec3(0.26f * S, 0.26f * S, 0.26f * S), COL_PLAYER_SKIN);
-  draw_box(fb, cam, basis,
-           vec3(px, py + (sliding ? 1.0f : 1.64f) * S, pz - 0.02f * S),
-           vec3(0.14f * S, 0.16f * S, 0.22f * S), COL_PLAYER_HAIR);
-  /* arms */
-  draw_box(fb, cam, basis,
-           vec3(px - 0.44f * S,
-                py + (sliding ? 0.4f : 0.84f) * S + armSwing, pz),
-           vec3(0.11f * S, 0.32f * S, 0.11f * S), bodyColor);
-  draw_box(fb, cam, basis,
-           vec3(px + 0.44f * S,
-                py + (sliding ? 0.4f : 0.84f) * S - armSwing, pz),
-           vec3(0.11f * S, 0.32f * S, 0.11f * S), bodyColor);
-  /* legs */
+
+  /* Legs — light blue jeans */
   draw_box(fb, cam, basis,
            vec3(px - 0.16f * S,
                 py + (sliding ? 0.14f : 0.3f) * S - legSwing * 0.3f,
                 pz + legSwing * 0.4f),
-           vec3(0.12f * S, 0.26f * S, 0.12f * S), COL_PLAYER_PANTS);
+           vec3(0.12f * S, 0.26f * S, 0.12f * S), pants);
   draw_box(fb, cam, basis,
            vec3(px + 0.16f * S,
                 py + (sliding ? 0.14f : 0.3f) * S + legSwing * 0.3f,
                 pz - legSwing * 0.4f),
-           vec3(0.12f * S, 0.26f * S, 0.12f * S), COL_PLAYER_PANTS);
-  /* shoes */
+           vec3(0.12f * S, 0.26f * S, 0.12f * S), pants);
+
+  /* Green/red sneakers */
   draw_box(fb, cam, basis,
            vec3(px - 0.16f * S, py + 0.05f * S,
                 pz + 0.06f * S + legSwing * 0.4f),
@@ -1078,6 +1049,64 @@ static void draw_player(Framebuffer *fb, const CameraTransform *cam,
            vec3(px + 0.16f * S, py + 0.05f * S,
                 pz + 0.06f * S - legSwing * 0.4f),
            vec3(0.14f * S, 0.07f * S, 0.18f * S), COL_PLAYER_SHOE);
+  draw_box(fb, cam, basis,
+           vec3(px - 0.16f * S, py + 0.06f * S,
+                pz + 0.14f * S + legSwing * 0.4f),
+           vec3(0.1f * S, 0.04f * S, 0.06f * S), COL_PLAYER_SHOE_ACCENT);
+  draw_box(fb, cam, basis,
+           vec3(px + 0.16f * S, py + 0.06f * S,
+                pz + 0.14f * S - legSwing * 0.4f),
+           vec3(0.1f * S, 0.04f * S, 0.06f * S), COL_PLAYER_SHOE_ACCENT);
+
+  /* Torso — white hoodie */
+  draw_box(fb, cam, basis,
+           vec3(px, py + (sliding ? 0.38f : 0.82f) * S, pz),
+           vec3(0.34f * S, bodyH * 0.5f, 0.26f * S), hoodie);
+  /* Light blue denim vest */
+  draw_box(fb, cam, basis,
+           vec3(px, py + (sliding ? 0.42f : 0.86f) * S, pz + 0.04f * S),
+           vec3(0.3f * S, bodyH * 0.42f, 0.22f * S), vest);
+  /* Red undershirt peek at collar */
+  draw_box(fb, cam, basis,
+           vec3(px, py + (sliding ? 0.58f : 1.08f) * S, pz + 0.06f * S),
+           vec3(0.12f * S, 0.05f * S, 0.1f * S), COL_PLAYER_SHIRT);
+
+  /* Red spray-can backpack */
+  draw_box(fb, cam, basis,
+           vec3(px, py + (sliding ? 0.44f : 0.9f) * S, pz - 0.3f * S),
+           vec3(0.24f * S, 0.28f * S, 0.14f * S), COL_PLAYER_PACK);
+  draw_box(fb, cam, basis,
+           vec3(px, py + (sliding ? 0.52f : 0.98f) * S, pz - 0.36f * S),
+           vec3(0.1f * S, 0.12f * S, 0.08f * S), shade_color(COL_PLAYER_PACK, 1.2f));
+
+  /* Arms — hoodie sleeves */
+  draw_box(fb, cam, basis,
+           vec3(px - 0.44f * S,
+                py + (sliding ? 0.4f : 0.84f) * S + armSwing, pz),
+           vec3(0.11f * S, 0.32f * S, 0.11f * S), hoodie);
+  draw_box(fb, cam, basis,
+           vec3(px + 0.44f * S,
+                py + (sliding ? 0.4f : 0.84f) * S - armSwing, pz),
+           vec3(0.11f * S, 0.32f * S, 0.11f * S), hoodie);
+
+  /* Head — cartoon proportions, skin + brown hair under cap */
+  draw_box(fb, cam, basis,
+           vec3(px, py + (sliding ? 0.78f : 1.4f) * S, pz),
+           vec3(0.28f * S, 0.28f * S, 0.26f * S), COL_PLAYER_SKIN);
+  draw_box(fb, cam, basis,
+           vec3(px, py + (sliding ? 0.92f : 1.56f) * S, pz - 0.04f * S),
+           vec3(0.22f * S, 0.1f * S, 0.2f * S), COL_PLAYER_HAIR);
+  /* Red cap brim */
+  draw_box(fb, cam, basis,
+           vec3(px, py + (sliding ? 1.02f : 1.68f) * S, pz + 0.04f * S),
+           vec3(0.3f * S, 0.06f * S, 0.28f * S), COL_PLAYER_CAP);
+  /* White cap front panel ("Sub Surf" area) */
+  draw_box(fb, cam, basis,
+           vec3(px, py + (sliding ? 1.06f : 1.72f) * S, pz + 0.12f * S),
+           vec3(0.18f * S, 0.12f * S, 0.06f * S), COL_PLAYER_CAP_FRONT);
+  draw_box(fb, cam, basis,
+           vec3(px, py + (sliding ? 1.04f : 1.7f) * S, pz + 0.16f * S),
+           vec3(0.1f * S, 0.04f * S, 0.02f * S), COL_PLAYER_SHIRT);
 
   if (boost || recovering) {
     draw_box(fb, cam, basis, vec3(px, py + 0.07f * S, pz),
@@ -1105,74 +1134,193 @@ static uint32_t powerup_color(PowerUpType t) {
 static void draw_train_car(Framebuffer *fb, const CameraTransform *cam,
                            const CamBasis *basis, float x, float centerZ,
                            float halfW, float halfH, float halfCar, float bodyY,
-                           uint32_t body, uint32_t accent, int isLead) {
+                           uint32_t body, uint32_t accent, uint32_t roof,
+                           int isLead) {
   float wz;
+  int win;
+
+  /* Main car body */
   draw_box(fb, cam, basis, vec3(x, bodyY, centerZ),
            vec3(halfW, halfH, halfCar), body);
-  /* Bright SS-style body stripe */
-  draw_box(fb, cam, basis, vec3(x, bodyY + halfH * 0.35f, centerZ),
-           vec3(halfW * 1.02f, 0.14f, halfCar * 0.98f), accent);
-  draw_box(fb, cam, basis, vec3(x, bodyY - halfH * 0.45f, centerZ),
+
+  /* Dark roof panel */
+  draw_box(fb, cam, basis, vec3(x, bodyY + halfH + 0.06f, centerZ),
+           vec3(halfW * 0.92f, 0.08f, halfCar * 0.94f), roof);
+
+  /* SS-style horizontal stripe band */
+  draw_box(fb, cam, basis, vec3(x, bodyY + halfH * 0.22f, centerZ),
+           vec3(halfW * 1.03f, 0.16f, halfCar * 0.98f), accent);
+  draw_box(fb, cam, basis, vec3(x, bodyY - halfH * 0.35f, centerZ),
            vec3(halfW * 1.02f, 0.1f, halfCar * 0.98f), accent);
-  draw_box(fb, cam, basis, vec3(x, bodyY + halfH * 0.05f, centerZ),
-           vec3(halfW * 1.03f, 0.06f, halfCar * 0.9f),
-           shade_color(accent, 1.15f));
-  draw_box(fb, cam, basis, vec3(x, bodyY + halfH + 0.08f, centerZ),
-           vec3(halfW * 0.78f, 0.1f, halfCar * 0.7f), accent);
-  draw_box(fb, cam, basis, vec3(x, bodyY - halfH - 0.12f, centerZ),
-           vec3(halfW * 0.85f, 0.14f, halfCar * 0.8f), COL_TRAIN_METAL);
+  draw_box(fb, cam, basis, vec3(x, bodyY + halfH * 0.02f, centerZ),
+           vec3(halfW * 1.04f, 0.05f, halfCar * 0.92f),
+           shade_color(accent, 1.18f));
 
-  for (wz = -1.5f; wz <= 1.5f; wz += 1.5f) {
+  /* Undercarriage skirt */
+  draw_box(fb, cam, basis, vec3(x, bodyY - halfH - 0.1f, centerZ),
+           vec3(halfW * 0.88f, 0.12f, halfCar * 0.82f), COL_TRAIN_METAL);
+
+  /* Side windows — three per car like metro trains */
+  for (win = 0; win < 3; win++) {
+    float wzOff = -halfCar * 0.55f + (float)win * halfCar * 0.55f;
     draw_box(fb, cam, basis,
-             vec3(x - halfW - 0.02f, bodyY + 0.35f, centerZ + wz),
-             vec3(0.04f, 0.28f, 0.5f), COL_TRAIN_WINDOW);
+             vec3(x - halfW - 0.02f, bodyY + 0.28f, centerZ + wzOff),
+             vec3(0.04f, 0.32f, 0.38f), COL_TRAIN_WINDOW);
     draw_box(fb, cam, basis,
-             vec3(x + halfW + 0.02f, bodyY + 0.35f, centerZ + wz),
-             vec3(0.04f, 0.28f, 0.5f), COL_TRAIN_WINDOW);
-    /* Window frame highlight */
+             vec3(x + halfW + 0.02f, bodyY + 0.28f, centerZ + wzOff),
+             vec3(0.04f, 0.32f, 0.38f), COL_TRAIN_WINDOW);
     draw_box(fb, cam, basis,
-             vec3(x - halfW - 0.03f, bodyY + 0.55f, centerZ + wz),
-             vec3(0.03f, 0.04f, 0.48f), shade_color(COL_TRAIN_WINDOW, 1.2f));
+             vec3(x - halfW - 0.03f, bodyY + 0.48f, centerZ + wzOff),
+             vec3(0.03f, 0.05f, 0.36f), shade_color(COL_TRAIN_WINDOW, 1.2f));
+    draw_box(fb, cam, basis,
+             vec3(x + halfW + 0.03f, bodyY + 0.48f, centerZ + wzOff),
+             vec3(0.03f, 0.05f, 0.36f), shade_color(COL_TRAIN_WINDOW, 1.2f));
   }
-  draw_box(fb, cam, basis, vec3(x - halfW - 0.02f, bodyY - 0.15f, centerZ),
-           vec3(0.04f, 0.55f, 0.45f), COL_TRAIN_METAL);
-  draw_box(fb, cam, basis, vec3(x + halfW + 0.02f, bodyY - 0.15f, centerZ),
-           vec3(0.04f, 0.55f, 0.45f), COL_TRAIN_METAL);
 
-  draw_box(fb, cam, basis,
-           vec3(x - halfW * 0.75f, bodyY - halfH - 0.12f, centerZ + halfCar * 0.65f),
-           vec3(0.12f, 0.18f, 0.12f), COL_TRAIN_WHEEL);
-  draw_box(fb, cam, basis,
-           vec3(x + halfW * 0.75f, bodyY - halfH - 0.12f, centerZ + halfCar * 0.65f),
-           vec3(0.12f, 0.18f, 0.12f), COL_TRAIN_WHEEL);
-  draw_box(fb, cam, basis,
-           vec3(x - halfW * 0.75f, bodyY - halfH - 0.12f, centerZ - halfCar * 0.65f),
-           vec3(0.12f, 0.18f, 0.12f), COL_TRAIN_WHEEL);
-  draw_box(fb, cam, basis,
-           vec3(x + halfW * 0.75f, bodyY - halfH - 0.12f, centerZ - halfCar * 0.65f),
-           vec3(0.12f, 0.18f, 0.12f), COL_TRAIN_WHEEL);
+  /* Door panels between windows */
+  draw_box(fb, cam, basis, vec3(x - halfW - 0.02f, bodyY - 0.1f, centerZ),
+           vec3(0.04f, 0.48f, 0.42f), shade_color(body, 0.82f));
+  draw_box(fb, cam, basis, vec3(x + halfW + 0.02f, bodyY - 0.1f, centerZ),
+           vec3(0.04f, 0.48f, 0.42f), shade_color(body, 0.82f));
+
+  /* Wheels */
+  for (wz = -1.0f; wz <= 1.0f; wz += 2.0f) {
+    draw_box(fb, cam, basis,
+             vec3(x - halfW * 0.72f, bodyY - halfH - 0.14f,
+                  centerZ + wz * halfCar * 0.62f),
+             vec3(0.13f, 0.2f, 0.13f), COL_TRAIN_WHEEL);
+    draw_box(fb, cam, basis,
+             vec3(x + halfW * 0.72f, bodyY - halfH - 0.14f,
+                  centerZ + wz * halfCar * 0.62f),
+             vec3(0.13f, 0.2f, 0.13f), COL_TRAIN_WHEEL);
+  }
 
   if (isLead) {
+    /* Rounded nose — stacked boxes for SS metro front */
     draw_box(fb, cam, basis,
-             vec3(x, bodyY + 0.1f, centerZ + halfCar + 0.35f),
-             vec3(halfW * 0.85f, halfH * 0.55f, 0.4f), body);
+             vec3(x, bodyY + 0.08f, centerZ + halfCar + 0.55f),
+             vec3(halfW * 0.92f, halfH * 0.88f, 0.35f), body);
     draw_box(fb, cam, basis,
-             vec3(x, bodyY + 0.55f, centerZ + halfCar + 0.5f),
-             vec3(halfW * 0.7f, 0.08f, 0.12f), accent);
+             vec3(x, bodyY + 0.12f, centerZ + halfCar + 0.82f),
+             vec3(halfW * 0.72f, halfH * 0.72f, 0.28f), body);
     draw_box(fb, cam, basis,
-             vec3(x - 0.45f, bodyY - 0.2f, centerZ + halfCar + 0.7f),
-             vec3(0.14f, 0.1f, 0.06f), COL_TRAIN_LIGHT);
+             vec3(x, bodyY + 0.15f, centerZ + halfCar + 1.0f),
+             vec3(halfW * 0.48f, halfH * 0.55f, 0.18f), body);
+    /* Large front windshield */
     draw_box(fb, cam, basis,
-             vec3(x + 0.45f, bodyY - 0.2f, centerZ + halfCar + 0.7f),
-             vec3(0.14f, 0.1f, 0.06f), COL_TRAIN_LIGHT);
+             vec3(x, bodyY + 0.42f, centerZ + halfCar + 0.88f),
+             vec3(halfW * 0.62f, halfH * 0.38f, 0.08f), COL_TRAIN_WINDOW);
     draw_box(fb, cam, basis,
-             vec3(x, bodyY + 0.45f, centerZ + halfCar + 0.65f),
-             vec3(0.12f, 0.1f, 0.06f), COL_TRAIN_LIGHT);
+             vec3(x, bodyY + 0.58f, centerZ + halfCar + 0.92f),
+             vec3(halfW * 0.5f, 0.06f, 0.06f), accent);
+    /* Headlights */
+    draw_box(fb, cam, basis,
+             vec3(x - halfW * 0.55f, bodyY - 0.15f, centerZ + halfCar + 0.95f),
+             vec3(0.16f, 0.12f, 0.08f), COL_TRAIN_LIGHT);
+    draw_box(fb, cam, basis,
+             vec3(x + halfW * 0.55f, bodyY - 0.15f, centerZ + halfCar + 0.95f),
+             vec3(0.16f, 0.12f, 0.08f), COL_TRAIN_LIGHT);
+    /* Pantograph on lead car */
+    draw_box(fb, cam, basis,
+             vec3(x, bodyY + halfH + 0.22f, centerZ + halfCar * 0.2f),
+             vec3(0.06f, 0.14f, 0.06f), COL_TRAIN_METAL);
+    draw_box(fb, cam, basis,
+             vec3(x, bodyY + halfH + 0.32f, centerZ + halfCar * 0.2f),
+             vec3(0.18f, 0.04f, 0.04f), COL_TRAIN_METAL);
   } else {
+    /* Coupler between cars */
     draw_box(fb, cam, basis,
-             vec3(x, bodyY - 0.35f, centerZ + halfCar + 0.2f),
-             vec3(0.16f, 0.12f, 0.2f), COL_TRAIN_METAL);
+             vec3(x, bodyY - 0.3f, centerZ + halfCar + 0.18f),
+             vec3(0.14f, 0.1f, 0.16f), COL_TRAIN_METAL);
   }
+}
+
+/* Full-height crossing gate — yellow/black hazard stripes like Subway Surfers. */
+static void draw_crossing_barrier(Framebuffer *fb, const CameraTransform *cam,
+                                  const CamBasis *basis, Vec3 center,
+                                  Vec3 half) {
+  float postX = half.x - 0.06f;
+  int stripe;
+  float baseY = center.y - half.y + 0.04f;
+
+  /* Weighted base plate */
+  draw_box(fb, cam, basis, vec3(center.x, baseY, center.z),
+           vec3(half.x * 0.98f, 0.06f, half.z * 1.1f), COL_BARRIER_METAL);
+
+  /* Side posts */
+  draw_box(fb, cam, basis, vec3(center.x - postX, center.y, center.z),
+           vec3(0.08f, half.y * 0.92f, 0.08f), COL_BARRIER_METAL);
+  draw_box(fb, cam, basis, vec3(center.x + postX, center.y, center.z),
+           vec3(0.08f, half.y * 0.92f, 0.08f), COL_BARRIER_METAL);
+
+  /* Red warning lights on posts */
+  draw_box(fb, cam, basis,
+           vec3(center.x - postX, center.y + half.y * 0.75f, center.z),
+           vec3(0.1f, 0.08f, 0.1f), COL_BARRIER_LIGHT);
+  draw_box(fb, cam, basis,
+           vec3(center.x + postX, center.y + half.y * 0.75f, center.z),
+           vec3(0.1f, 0.08f, 0.1f), COL_BARRIER_LIGHT);
+
+  /* Main gate panel — alternating stripes only (no overlapping base layer). */
+  {
+    const int stripeCount = 5;
+    float panelHalfY = half.y * 0.88f;
+    float panelHalfZ = half.z * 0.72f;
+    float stripeH = (panelHalfY * 2.0f) / (float)stripeCount;
+    float faceZ = center.z + panelHalfZ * 0.08f;
+
+    for (stripe = 0; stripe < stripeCount; stripe++) {
+      float sy = center.y - panelHalfY + stripeH * 0.5f + (float)stripe * stripeH;
+      draw_box(fb, cam, basis, vec3(center.x, sy, faceZ),
+               vec3(half.x * 0.94f, stripeH * 0.46f, panelHalfZ * 0.98f),
+               (stripe % 2 == 0) ? COL_BARRIER : COL_BARRIER_ACCENT);
+    }
+  }
+
+  /* Top crossbar */
+  draw_box(fb, cam, basis,
+           vec3(center.x, center.y + half.y * 0.88f, center.z),
+           vec3(half.x * 1.02f, 0.07f, half.z * 0.8f), COL_BARRIER_METAL);
+}
+
+/* Wooden crate with plank texture and X-brace. */
+static void draw_wooden_crate(Framebuffer *fb, const CameraTransform *cam,
+                              const CamBasis *basis, Vec3 center, Vec3 half) {
+  int plank;
+
+  draw_box(fb, cam, basis, center, half, COL_CRATE);
+
+  /* Horizontal plank lines */
+  for (plank = 0; plank < 3; plank++) {
+    float py = center.y - half.y * 0.55f + (float)plank * half.y * 0.55f;
+    draw_box(fb, cam, basis, vec3(center.x, py, center.z + half.z * 0.52f),
+             vec3(half.x * 1.02f, 0.05f, 0.04f), COL_CRATE_PLANK);
+    draw_box(fb, cam, basis, vec3(center.x + half.x * 0.52f, py, center.z),
+             vec3(0.04f, 0.05f, half.z * 1.02f), COL_CRATE_PLANK);
+  }
+
+  /* X-brace on front face */
+  draw_box(fb, cam, basis,
+           vec3(center.x - half.x * 0.28f, center.y + half.y * 0.18f,
+                center.z + half.z * 0.54f),
+           vec3(0.06f, half.y * 0.55f, 0.04f), COL_CRATE_STRIPE);
+  draw_box(fb, cam, basis,
+           vec3(center.x + half.x * 0.28f, center.y - half.y * 0.18f,
+                center.z + half.z * 0.54f),
+           vec3(0.06f, half.y * 0.55f, 0.04f), COL_CRATE_STRIPE);
+  draw_box(fb, cam, basis,
+           vec3(center.x + half.x * 0.28f, center.y + half.y * 0.18f,
+                center.z + half.z * 0.54f),
+           vec3(0.06f, half.y * 0.55f, 0.04f), COL_CRATE_STRIPE);
+  draw_box(fb, cam, basis,
+           vec3(center.x - half.x * 0.28f, center.y - half.y * 0.18f,
+                center.z + half.z * 0.54f),
+           vec3(0.06f, half.y * 0.55f, 0.04f), COL_CRATE_STRIPE);
+
+  /* Metal corner caps */
+  draw_box(fb, cam, basis,
+           vec3(center.x, center.y + half.y + 0.04f, center.z + half.z * 0.7f),
+           vec3(0.22f, 0.04f, 0.04f), COL_TRAIN_METAL);
 }
 
 /* Overhead duck bar — Subway Surfers-style hazard stripe beam on posts. */
@@ -1196,14 +1344,21 @@ static void draw_slide_bar(Framebuffer *fb, const CameraTransform *cam,
   draw_box(fb, cam, basis, vec3(laneX + postX, beamY - 0.15f, center.z),
            vec3(0.14f, 0.08f, 0.14f), COL_OVERHEAD_BRACE);
 
-  /* Main hazard beam */
-  draw_box(fb, cam, basis, vec3(laneX, beamY, center.z),
-           vec3(half.x * 1.05f, half.y * 0.55f, half.z * 0.95f), COL_OVERHEAD);
-  for (stripe = 0; stripe < 6; stripe++) {
-    float sx = laneX - half.x * 0.85f + (float)stripe * half.x * 0.34f;
-    draw_box(fb, cam, basis, vec3(sx, beamY, center.z),
-             vec3(half.x * 0.14f, half.y * 0.58f, half.z * 1.02f),
-             (stripe % 2 == 0) ? COL_OVERHEAD_STRIPE : COL_OVERHEAD);
+  /* Main hazard beam — alternating stripes only */
+  {
+    const int stripeCount = 6;
+    float beamHalfX = half.x * 1.05f;
+    float beamHalfY = half.y * 0.55f;
+    float beamHalfZ = half.z * 0.95f;
+    float stripeW = (beamHalfX * 2.0f) / (float)stripeCount;
+    float faceZ = center.z + beamHalfZ * 0.06f;
+
+    for (stripe = 0; stripe < stripeCount; stripe++) {
+      float sx = laneX - beamHalfX + stripeW * 0.5f + (float)stripe * stripeW;
+      draw_box(fb, cam, basis, vec3(sx, beamY, faceZ),
+               vec3(stripeW * 0.46f, beamHalfY * 0.98f, beamHalfZ * 0.98f),
+               (stripe % 2 == 0) ? COL_OVERHEAD : COL_OVERHEAD_STRIPE);
+    }
   }
 
   /* Warning lights under the beam */
@@ -1244,19 +1399,25 @@ static void draw_jump_hurdle(Framebuffer *fb, const CameraTransform *cam,
            vec3(center.x + postX, center.y + postHalfY + 0.03f, center.z),
            vec3(0.09f, 0.04f, 0.09f), COL_HURDLE_POST_CAP);
 
-  /* Striped top rail — the part to jump over */
-  draw_box(fb, cam, basis, vec3(center.x, railY, center.z),
-           vec3(half.x * 1.06f, 0.07f, half.z * 0.82f), COL_HURDLE_RAIL);
-  for (stripe = 0; stripe < 5; stripe++) {
-    float sx = center.x - half.x * 0.82f + (float)stripe * half.x * 0.41f;
-    draw_box(fb, cam, basis, vec3(sx, railY, center.z),
-             vec3(half.x * 0.16f, 0.075f, half.z * 0.86f),
-             (stripe % 2 == 0) ? COL_HURDLE_RAIL_STRIPE : COL_HURDLE_RAIL);
+  /* Striped top rail — alternating segments, no overlapping base */
+  {
+    const int stripeCount = 5;
+    float railHalfX = half.x * 1.06f;
+    float railHalfZ = half.z * 0.82f;
+    float stripeW = (railHalfX * 2.0f) / (float)stripeCount;
+    float faceZ = center.z + railHalfZ * 0.08f;
+
+    for (stripe = 0; stripe < stripeCount; stripe++) {
+      float sx = center.x - railHalfX + stripeW * 0.5f + (float)stripe * stripeW;
+      draw_box(fb, cam, basis, vec3(sx, railY, faceZ),
+               vec3(stripeW * 0.46f, 0.065f, railHalfZ * 0.98f),
+               (stripe % 2 == 0) ? COL_HURDLE_RAIL : COL_HURDLE_RAIL_STRIPE);
+    }
   }
 
   railGlow = shade_color(COL_HURDLE_GLOW, pulse);
-  draw_box(fb, cam, basis, vec3(center.x, railY + 0.06f, center.z),
-           vec3(half.x * 1.02f, 0.025f, half.z * 0.55f), railGlow);
+  draw_box(fb, cam, basis, vec3(center.x, railY + 0.08f, frontZ),
+           vec3(half.x * 1.02f, 0.02f, half.z * 0.45f), railGlow);
 
   /* Upward chevron on the front face */
   draw_box(fb, cam, basis, vec3(center.x, center.y + 0.06f, frontZ),
@@ -1275,7 +1436,6 @@ static void draw_entity(Framebuffer *fb, const CameraTransform *cam,
   float laneX = (float)e->lane * GAME_CONFIG.laneWidth;
   Bounds b;
   Vec3 half;
-  int stripe;
 
   switch (e->kind) {
     case ENTITY_OBSTACLE:
@@ -1284,34 +1444,13 @@ static void draw_entity(Framebuffer *fb, const CameraTransform *cam,
       }
       half = b.halfSize;
       if (e->variant == OBSTACLE_BARRIER) {
-        draw_box(fb, cam, basis, b.center, half, COL_BARRIER);
-        for (stripe = 0; stripe < 4; stripe++) {
-          float sy = b.center.y - half.y + 0.15f + (float)stripe * 0.28f;
-          draw_box(fb, cam, basis, vec3(b.center.x, sy, b.center.z),
-                   vec3(half.x * 1.02f, 0.08f, half.z * 1.05f),
-                   (stripe % 2 == 0) ? COL_BARRIER_ACCENT : COL_BARRIER);
-        }
-        draw_box(fb, cam, basis,
-                 vec3(b.center.x - half.x + 0.08f, b.center.y * 0.55f,
-                      b.center.z),
-                 vec3(0.1f, b.center.y * 0.7f, 0.1f), COL_BARRIER_ACCENT);
-        draw_box(fb, cam, basis,
-                 vec3(b.center.x + half.x - 0.08f, b.center.y * 0.55f,
-                      b.center.z),
-                 vec3(0.1f, b.center.y * 0.7f, 0.1f), COL_BARRIER_ACCENT);
+        draw_crossing_barrier(fb, cam, basis, b.center, half);
       } else if (e->variant == OBSTACLE_LOW_BARRIER) {
         draw_jump_hurdle(fb, cam, basis, b.center, half, time);
       } else if (e->variant == OBSTACLE_OVERHEAD) {
         draw_slide_bar(fb, cam, basis, laneX, b.center, half);
       } else {
-        draw_box(fb, cam, basis, b.center, half, COL_CRATE);
-        draw_box(fb, cam, basis,
-                 vec3(b.center.x, b.center.y + half.y * 0.25f, b.center.z),
-                 vec3(half.x * 1.05f, 0.08f, half.z * 1.05f), COL_CRATE_STRIPE);
-        draw_box(fb, cam, basis,
-                 vec3(b.center.x, b.center.y + half.y + 0.05f,
-                      b.center.z + half.z * 0.7f),
-                 vec3(0.25f, 0.05f, 0.05f), COL_TRAIN_METAL);
+        draw_wooden_crate(fb, cam, basis, b.center, half);
       }
       break;
 
@@ -1328,6 +1467,7 @@ static void draw_entity(Framebuffer *fb, const CameraTransform *cam,
       int liv = hash_u32(e->id) % 7;
       uint32_t body = TRAIN_BODY[liv];
       uint32_t accent = TRAIN_ACCENT[liv];
+      uint32_t roof = TRAIN_ROOF[liv];
       if (cars < 1) {
         cars = (int)(e->length / carLen + 0.5f);
         if (cars < 1) {
@@ -1338,7 +1478,7 @@ static void draw_entity(Framebuffer *fb, const CameraTransform *cam,
         float rearZ = e->positionZ - (float)c * carLen;
         float centerZ = rearZ - carLen * 0.5f;
         draw_train_car(fb, cam, basis, x, centerZ, halfW, halfH, halfCar, bodyY,
-                       body, accent, c == 0);
+                       body, accent, roof, c == 0);
       }
       break;
     }
