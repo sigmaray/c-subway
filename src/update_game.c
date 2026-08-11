@@ -34,12 +34,12 @@ void update_game(GameState *state, const InputState *input, float dt) {
   }
 
   apply_input(state, input);
-  update_player(state, clampedDelta);
+  update_player(state, input, clampedDelta);
   update_world(state, clampedDelta);
   update_entities(state, clampedDelta);
   attract_coins(state, clampedDelta);
   collect_items(state);
-  detect_collisions(state);
+  detect_collisions(state, clampedDelta);
   detect_near_misses(state);
   update_effects(state, clampedDelta);
   remove_expired_entities(state);

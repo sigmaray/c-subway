@@ -27,7 +27,26 @@ struct Platform {
   int height;
   uint32_t *pixels;
   int running;
+  int slideHeld;
 };
+
+static int is_slide_key(KeySym key) {
+  return key == XK_s || key == XK_S || key == XK_Down || key == XK_KP_Down;
+}
+
+static int is_slide_keycode(Display *display, KeyCode kc) {
+  KeyCode s;
+  KeyCode down;
+  KeyCode kpDown;
+  if (kc == 0 || display == NULL) {
+    return 0;
+  }
+  s = XKeysymToKeycode(display, XK_s);
+  down = XKeysymToKeycode(display, XK_Down);
+  kpDown = XKeysymToKeycode(display, XK_KP_Down);
+  return (s != 0 && kc == s) || (down != 0 && kc == down) ||
+         (kpDown != 0 && kc == kpDown);
+}
 
 static void push_cmd(InputState *input, CommandType type) {
   GameCommand cmd;
@@ -144,7 +163,8 @@ int platform_init(Platform **out, int width, int height, const char *title) {
   p->height = height;
   p->running = 1;
 
-  attrs.event_mask = ExposureMask | KeyPressMask | StructureNotifyMask;
+  attrs.event_mask =
+      ExposureMask | KeyPressMask | KeyReleaseMask | StructureNotifyMask;
   attrs.background_pixel = BlackPixel(p->display, screen);
   attrs.colormap = DefaultColormap(p->display, screen);
   p->window = XCreateWindow(
@@ -207,6 +227,21 @@ void platform_shutdown(Platform *p) {
   free(p);
 }
 
+static int is_auto_repeat_release(Display *display, const XEvent *ev) {
+  if (XEventsQueued(display, QueuedAfterReading) <= 0) {
+    return 0;
+  }
+  {
+    XEvent next;
+    XPeekEvent(display, &next);
+    if (next.type == KeyPress && next.xkey.time == ev->xkey.time &&
+        next.xkey.keycode == ev->xkey.keycode) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 int platform_poll(Platform *p, InputState *input) {
   XEvent ev;
   if (p == NULL || input == NULL) {
@@ -221,12 +256,38 @@ int platform_poll(Platform *p, InputState *input) {
         p->running = 0;
       }
     } else if (ev.type == KeyPress) {
-      handle_key(XLookupKeysym(&ev.xkey, 0), input);
+      KeySym key = NoSymbol;
+      char buf[8];
+      XLookupString(&ev.xkey, buf, (int)sizeof(buf), &key, NULL);
+      if (key == NoSymbol) {
+        key = XLookupKeysym(&ev.xkey, 0);
+      }
+      if (is_slide_key(key) || is_slide_keycode(p->display, ev.xkey.keycode)) {
+        /* Always emit slide/dive — idempotent while already sliding/diving. */
+        push_cmd(input, CMD_SLIDE);
+        p->slideHeld = 1;
+      } else {
+        handle_key(key, input);
+      }
+    } else if (ev.type == KeyRelease) {
+      KeySym key = NoSymbol;
+      char buf[8];
+      if (is_auto_repeat_release(p->display, &ev)) {
+        continue;
+      }
+      XLookupString(&ev.xkey, buf, (int)sizeof(buf), &key, NULL);
+      if (key == NoSymbol) {
+        key = XLookupKeysym(&ev.xkey, 0);
+      }
+      if (is_slide_key(key) || is_slide_keycode(p->display, ev.xkey.keycode)) {
+        p->slideHeld = 0;
+      }
     } else if (ev.type == DestroyNotify) {
       p->running = 0;
     }
   }
 
+  input->slideHeld = p->slideHeld != 0;
   return p->running;
 }
 

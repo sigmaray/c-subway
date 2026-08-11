@@ -96,6 +96,11 @@ bool can_avoid_by_slide(const GameEntity *entity) {
 }
 
 bool entities_collide(const PlayerState *player, const GameEntity *entity) {
+  return entities_collide_swept(player, entity, 0.0f, 0.0f);
+}
+
+bool entities_collide_swept(const PlayerState *player, const GameEntity *entity,
+                            float playerTravelZ, float entityTravelZ) {
   CollisionReason reason;
   Bounds playerBounds;
   Bounds entityBounds;
@@ -122,8 +127,16 @@ bool entities_collide(const PlayerState *player, const GameEntity *entity) {
   }
 
   playerBounds = get_player_bounds(player);
+  if (playerTravelZ > 0.0f) {
+    playerBounds.center.z += playerTravelZ * 0.5f;
+    playerBounds.halfSize.z += playerTravelZ * 0.5f;
+  }
   if (!get_entity_bounds(entity, &entityBounds)) {
     return false;
+  }
+  if (entityTravelZ > 0.0f) {
+    entityBounds.center.z += entityTravelZ * 0.5f;
+    entityBounds.halfSize.z += entityTravelZ * 0.5f;
   }
   return bounds_intersects(playerBounds, entityBounds);
 }
@@ -185,7 +198,8 @@ static void save_with_board(GameState *state, uint32_t entityId,
   append_event(state, ev);
 }
 
-static void resolve_immortal_collisions(GameState *state) {
+static void resolve_immortal_collisions(GameState *state, float playerTravel,
+                                        float dt) {
   GameEntity flat[MAX_FLATTEN_ENTITIES];
   int flatCount = flatten_entities(state, flat, MAX_FLATTEN_ENTITIES);
   float pushBack = 0.0f;
@@ -199,8 +213,11 @@ static void resolve_immortal_collisions(GameState *state) {
     float playerFrontZ;
     float entityFrontZ;
     float neededPush;
+    float entityTravel =
+        flat[i].kind == ENTITY_TRAIN ? flat[i].speed * dt : 0.0f;
 
-    if (!entities_collide(&state->player, &flat[i])) {
+    if (!entities_collide_swept(&state->player, &flat[i], playerTravel,
+                                entityTravel)) {
       continue;
     }
     if (!collision_reason_for_entity(&flat[i], &reason)) {
@@ -243,17 +260,26 @@ static void resolve_immortal_collisions(GameState *state) {
           : 0.0f;
 }
 
-void detect_collisions(GameState *state) {
+void detect_collisions(GameState *state, float dt) {
   GameEntity flat[MAX_FLATTEN_ENTITIES];
   int flatCount;
   int i;
+  float boostBonus;
+  float playerTravel;
 
   if (state->status.type != STATUS_RUNNING) {
     return;
   }
 
+  boostBonus =
+      has_effect(state->effects, state->effectCount, POWERUP_BOOST)
+          ? GAME_CONFIG.boostSpeedBonus
+          : 0.0f;
+  playerTravel =
+      state->player.forwardBlocked ? 0.0f : (state->speed + boostBonus) * dt;
+
   if (state->cheats.immortal) {
-    resolve_immortal_collisions(state);
+    resolve_immortal_collisions(state, playerTravel, dt);
     return;
   }
 
@@ -267,7 +293,10 @@ void detect_collisions(GameState *state) {
   flatCount = flatten_entities(state, flat, MAX_FLATTEN_ENTITIES);
   for (i = 0; i < flatCount; i++) {
     CollisionReason reason;
-    if (!entities_collide(&state->player, &flat[i])) {
+    float entityTravel =
+        flat[i].kind == ENTITY_TRAIN ? flat[i].speed * dt : 0.0f;
+    if (!entities_collide_swept(&state->player, &flat[i], playerTravel,
+                                entityTravel)) {
       continue;
     }
     if (!collision_reason_for_entity(&flat[i], &reason)) {

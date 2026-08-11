@@ -3,9 +3,10 @@
 #include <string.h>
 
 typedef struct SpawnContext {
-  uint32_t   seed;
-  float      difficulty;
-  CheatFlags cheats;
+  uint32_t         seed;
+  float            difficulty;
+  CheatFlags       cheats;
+  const GameState *world; /* already-spawned segments for cross-row conflicts */
 } SpawnContext;
 
 typedef enum RowKind {
@@ -28,9 +29,9 @@ static const RowKind BEAT_2[] = { ROW_JUMP, ROW_SLIDE, ROW_DODGE, ROW_COINS };
 static const RowKind BEAT_3[] = { ROW_TRAIN, ROW_JUMP, ROW_WEAVE, ROW_SLIDE };
 static const RowKind BEAT_4[] = { ROW_SLIDE, ROW_COINS, ROW_TRAIN, ROW_DODGE };
 static const RowKind BEAT_5[] = { ROW_WEAVE, ROW_JUMP, ROW_DODGE, ROW_TRAIN };
-static const RowKind BEAT_6[] = { ROW_TRAIN, ROW_SLIDE, ROW_COINS };
+static const RowKind BEAT_6[] = { ROW_DUAL_TRAIN, ROW_SLIDE, ROW_COINS };
 static const RowKind BEAT_7[] = { ROW_DODGE, ROW_JUMP, ROW_TRAIN, ROW_WEAVE };
-static const RowKind BEAT_8[] = { ROW_JUMP, ROW_TRAIN, ROW_SLIDE };
+static const RowKind BEAT_8[] = { ROW_JUMP, ROW_DUAL_TRAIN, ROW_SLIDE };
 static const RowKind BEAT_9[] = {
     ROW_COINS, ROW_SLIDE, ROW_JUMP, ROW_DODGE, ROW_TRAIN };
 static const RowKind BEAT_10[] = { ROW_TRAIN, ROW_WEAVE, ROW_SLIDE, ROW_JUMP };
@@ -156,30 +157,301 @@ static GameEntity make_obstacle(Lane lane, float positionZ,
   switch (variant) {
     case OBSTACLE_BARRIER:
       e.height = 1.55f;
-      e.width = GAME_CONFIG.laneWidth * 0.72f;
-      e.depth = 0.4f;
+      e.width = GAME_CONFIG.laneWidth * 0.88f;
+      e.depth = 0.55f;
       e.baseY = 0.0f;
       break;
     case OBSTACLE_LOW_BARRIER:
       e.height = 0.5f;
-      e.width = GAME_CONFIG.laneWidth * 0.72f;
-      e.depth = 0.45f;
+      e.width = GAME_CONFIG.laneWidth * 0.88f;
+      e.depth = 0.7f;
       e.baseY = 0.0f;
       break;
     case OBSTACLE_OVERHEAD:
       e.height = 1.05f;
-      e.width = GAME_CONFIG.laneWidth * 0.76f;
-      e.depth = 0.42f;
+      e.width = GAME_CONFIG.laneWidth * 0.92f;
+      e.depth = 0.65f;
       e.baseY = 1.05f;
       break;
     case OBSTACLE_CRATE:
       e.height = 1.15f;
-      e.width = 0.92f;
-      e.depth = 0.85f;
+      e.width = 1.15f;
+      e.depth = 1.15f;
       e.baseY = 0.0f;
       break;
   }
   return e;
+}
+
+typedef struct ZSpan {
+  float minZ;
+  float maxZ;
+} ZSpan;
+
+/* How far an oncoming train may travel toward the player before despawn. */
+#define TRAIN_ONCOMING_CLEARANCE 160.0f
+#define TRAIN_BODY_MARGIN        2.0f
+/* Min clear Z gap between same-lane hazards (~1.1 s reaction at initial speed). */
+#define LANE_BLOCKING_MIN_GAP    28.5f
+
+static ZSpan entity_z_span(const GameEntity *entity) {
+  ZSpan span;
+  if (entity->kind == ENTITY_TRAIN) {
+    span.minZ = entity->positionZ - entity->length;
+    span.maxZ = entity->positionZ;
+    return span;
+  }
+  if (entity->kind == ENTITY_OBSTACLE) {
+    float halfDepth = entity->depth * 0.5f;
+    span.minZ = entity->positionZ - halfDepth;
+    span.maxZ = entity->positionZ + halfDepth;
+    return span;
+  }
+  span.minZ = entity->positionZ;
+  span.maxZ = entity->positionZ;
+  return span;
+}
+
+static bool z_spans_overlap(ZSpan a, ZSpan b) {
+  return a.minZ <= b.maxZ && b.minZ <= a.maxZ;
+}
+
+static bool z_spans_too_close(ZSpan a, ZSpan b, float minGap) {
+  float gap;
+  if (z_spans_overlap(a, b)) {
+    return true;
+  }
+  if (a.maxZ < b.minZ) {
+    gap = b.minZ - a.maxZ;
+  } else {
+    gap = a.minZ - b.maxZ;
+  }
+  return gap < minGap;
+}
+
+static float z_span_separation(ZSpan a, ZSpan b) {
+  if (z_spans_overlap(a, b)) {
+    return 0.0f;
+  }
+  if (a.maxZ < b.minZ) {
+    return b.minZ - a.maxZ;
+  }
+  return a.minZ - b.maxZ;
+}
+
+static bool entity_blocks_lane_placement(const GameEntity *entity) {
+  return entity->kind == ENTITY_TRAIN || entity->kind == ENTITY_OBSTACLE;
+}
+
+/*
+ * Subway Surfers rule: a train owns its lane. Parked trains keep their hull
+ * clear; oncoming trains also clear everything toward the player (+Z) so they
+ * never drive under barriers / overhead bars / crates.
+ */
+static ZSpan train_lane_reservation(const GameEntity *train) {
+  ZSpan body = entity_z_span(train);
+  ZSpan reserved;
+  reserved.minZ = body.minZ - TRAIN_BODY_MARGIN;
+  reserved.maxZ = body.maxZ + TRAIN_BODY_MARGIN;
+  if (train->speed > 0.0f) {
+    reserved.maxZ = body.maxZ + TRAIN_ONCOMING_CLEARANCE;
+  }
+  return reserved;
+}
+
+static bool train_conflicts_obstacle(const GameEntity *train,
+                                     const GameEntity *obstacle) {
+  ZSpan reserved;
+  ZSpan obs;
+  if (train->lane != obstacle->lane) {
+    return false;
+  }
+  reserved = train_lane_reservation(train);
+  obs = entity_z_span(obstacle);
+  return z_spans_too_close(reserved, obs, LANE_BLOCKING_MIN_GAP);
+}
+
+static bool entities_lane_conflict(const GameEntity *a, const GameEntity *b) {
+  if (a->lane != b->lane) {
+    return false;
+  }
+  if (!entity_blocks_lane_placement(a) || !entity_blocks_lane_placement(b)) {
+    return false;
+  }
+
+  if (a->kind == ENTITY_TRAIN && b->kind == ENTITY_OBSTACLE) {
+    return train_conflicts_obstacle(a, b);
+  }
+  if (b->kind == ENTITY_TRAIN && a->kind == ENTITY_OBSTACLE) {
+    return train_conflicts_obstacle(b, a);
+  }
+  if (a->kind == ENTITY_TRAIN && b->kind == ENTITY_TRAIN) {
+    ZSpan ra = train_lane_reservation(a);
+    ZSpan rb = train_lane_reservation(b);
+    return z_spans_too_close(ra, rb, LANE_BLOCKING_MIN_GAP);
+  }
+  /* Obstacle vs obstacle: enforce comfortable same-lane spacing. */
+  return z_spans_too_close(entity_z_span(a), entity_z_span(b),
+                           LANE_BLOCKING_MIN_GAP);
+}
+
+static ZSpan blocking_entity_span(const GameEntity *entity) {
+  if (entity->kind == ENTITY_TRAIN) {
+    return train_lane_reservation(entity);
+  }
+  return entity_z_span(entity);
+}
+
+static float lane_minimum_gap(Lane lane, ZSpan candidate, const WorldSegment *seg,
+                              const SpawnContext *ctx) {
+  float minGap = 1.0e9f;
+  int i;
+  int s;
+
+  for (i = 0; i < seg->entityCount; i++) {
+    const GameEntity *existing = &seg->entities[i];
+    float gap;
+    if (existing->lane != lane || !entity_blocks_lane_placement(existing)) {
+      continue;
+    }
+    gap = z_span_separation(candidate, blocking_entity_span(existing));
+    if (gap < minGap) {
+      minGap = gap;
+    }
+  }
+  if (ctx == NULL || ctx->world == NULL) {
+    return minGap;
+  }
+  for (i = 0; i < ctx->world->entityCount; i++) {
+    const GameEntity *existing = &ctx->world->entities[i];
+    float gap;
+    if (existing->lane != lane || !entity_blocks_lane_placement(existing)) {
+      continue;
+    }
+    gap = z_span_separation(candidate, blocking_entity_span(existing));
+    if (gap < minGap) {
+      minGap = gap;
+    }
+  }
+  for (s = 0; s < ctx->world->world.segmentCount; s++) {
+    const WorldSegment *other = &ctx->world->world.segments[s];
+    for (i = 0; i < other->entityCount; i++) {
+      const GameEntity *existing = &other->entities[i];
+      float gap;
+      if (existing->lane != lane || !entity_blocks_lane_placement(existing)) {
+        continue;
+      }
+      gap = z_span_separation(candidate, blocking_entity_span(existing));
+      if (gap < minGap) {
+        minGap = gap;
+      }
+    }
+  }
+  return minGap;
+}
+
+static bool list_conflicts_with(const GameEntity *entities, int count,
+                                const GameEntity *entity) {
+  int i;
+  for (i = 0; i < count; i++) {
+    if (entities_lane_conflict(entity, &entities[i])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+static bool can_place_entity(const WorldSegment *seg, const GameEntity *entity,
+                             const SpawnContext *ctx) {
+  int s;
+
+  if (!entity_blocks_lane_placement(entity)) {
+    return true;
+  }
+  if (list_conflicts_with(seg->entities, seg->entityCount, entity)) {
+    return false;
+  }
+  if (ctx == NULL || ctx->world == NULL) {
+    return true;
+  }
+  if (list_conflicts_with(ctx->world->entities, ctx->world->entityCount,
+                          entity)) {
+    return false;
+  }
+  for (s = 0; s < ctx->world->world.segmentCount; s++) {
+    const WorldSegment *other = &ctx->world->world.segments[s];
+    if (list_conflicts_with(other->entities, other->entityCount, entity)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static bool push_entity_if_clear(WorldSegment *seg, GameEntity entity,
+                                 const SpawnContext *ctx) {
+  if (!can_place_entity(seg, &entity, ctx)) {
+    return false;
+  }
+  return push_entity(seg, entity);
+}
+
+typedef struct LanePick {
+  Lane     value;
+  uint32_t seed;
+} LanePick;
+
+static LanePick pick_clear_lane(uint32_t seed, const WorldSegment *seg,
+                                const GameEntity *prototype,
+                                const SpawnContext *ctx) {
+  LanePick pick;
+  int order[3];
+  int i;
+  IntResult shuffle;
+  float bestClearance = -1.0f;
+  bool found = false;
+
+  order[0] = 0;
+  order[1] = 1;
+  order[2] = 2;
+  shuffle = pick_index(seed, 3);
+  seed = shuffle.seed;
+  {
+    int tmp = order[0];
+    order[0] = order[shuffle.value];
+    order[shuffle.value] = tmp;
+  }
+  shuffle = pick_index(seed, 2);
+  seed = shuffle.seed;
+  {
+    int tmp = order[1];
+    order[1] = order[1 + shuffle.value];
+    order[1 + shuffle.value] = tmp;
+  }
+
+  for (i = 0; i < 3; i++) {
+    GameEntity candidate = *prototype;
+    float clearance;
+    candidate.lane = LANES[order[i]];
+    if (!can_place_entity(seg, &candidate, ctx)) {
+      continue;
+    }
+    clearance = lane_minimum_gap(candidate.lane, blocking_entity_span(&candidate),
+                                 seg, ctx);
+    if (clearance > bestClearance) {
+      bestClearance = clearance;
+      pick.value = candidate.lane;
+      found = true;
+    }
+  }
+
+  if (found) {
+    pick.seed = seed;
+    return pick;
+  }
+
+  pick.value = (Lane)0;
+  pick.seed = seed;
+  return pick;
 }
 
 static GameEntity make_coin(Lane lane, float positionZ, float height) {
@@ -235,11 +507,6 @@ static GameEntity make_decoration(Lane lane, float positionZ,
   e.style = style;
   return e;
 }
-
-typedef struct LanePick {
-  Lane     value;
-  uint32_t seed;
-} LanePick;
 
 static LanePick pick_lane(uint32_t seed) {
   LanePick r;
@@ -317,7 +584,7 @@ static void add_sky_coin_arc(WorldSegment *seg, Lane lane, float startZ,
 static uint32_t spawn_jump_row(WorldSegment *seg, float rowZ,
                                SpawnContext ctx, uint32_t seed) {
   bool blocked[3] = { false, false, false };
-  int maxExclusive = 1 + (int)floor((double)(ctx.difficulty * 0.75f));
+  int maxExclusive = 1 + (int)floor((double)(ctx.difficulty * 2.0f));
   IntResult countRoll;
   int i;
 
@@ -332,14 +599,19 @@ static uint32_t spawn_jump_row(WorldSegment *seg, float rowZ,
     int safeCount = pick_safe_lanes(blocked, safe);
     IntResult laneRoll;
     Lane lane;
+    GameEntity obstacle;
     if (safeCount <= 1) {
       break;
     }
     laneRoll = pick_index(seed, safeCount);
     seed = laneRoll.seed;
     lane = safe[laneRoll.value];
+    obstacle = make_obstacle(lane, rowZ, OBSTACLE_LOW_BARRIER);
+    if (!push_entity_if_clear(seg, obstacle, &ctx)) {
+      blocked[lane + 1] = true;
+      continue;
+    }
     blocked[lane + 1] = true;
-    push_entity(seg, make_obstacle(lane, rowZ, OBSTACLE_LOW_BARRIER));
   }
 
   {
@@ -355,7 +627,7 @@ static uint32_t spawn_jump_row(WorldSegment *seg, float rowZ,
 static uint32_t spawn_slide_row(WorldSegment *seg, float rowZ,
                                 SpawnContext ctx, uint32_t seed) {
   bool blocked[3] = { false, false, false };
-  int maxExclusive = 1 + (int)floor((double)(ctx.difficulty * 0.75f));
+  int maxExclusive = 1 + (int)floor((double)(ctx.difficulty * 2.0f));
   IntResult countRoll;
   int i;
 
@@ -370,14 +642,19 @@ static uint32_t spawn_slide_row(WorldSegment *seg, float rowZ,
     int safeCount = pick_safe_lanes(blocked, safe);
     IntResult laneRoll;
     Lane lane;
+    GameEntity obstacle;
     if (safeCount <= 1) {
       break;
     }
     laneRoll = pick_index(seed, safeCount);
     seed = laneRoll.seed;
     lane = safe[laneRoll.value];
+    obstacle = make_obstacle(lane, rowZ, OBSTACLE_OVERHEAD);
+    if (!push_entity_if_clear(seg, obstacle, &ctx)) {
+      blocked[lane + 1] = true;
+      continue;
+    }
     blocked[lane + 1] = true;
-    push_entity(seg, make_obstacle(lane, rowZ, OBSTACLE_OVERHEAD));
   }
 
   {
@@ -392,8 +669,18 @@ static uint32_t spawn_slide_row(WorldSegment *seg, float rowZ,
 
 static uint32_t spawn_dodge_row(WorldSegment *seg, float rowZ,
                                 SpawnContext ctx, uint32_t seed) {
-  LanePick freePick = pick_lane(seed);
+  GameEntity probe;
+  LanePick freePick;
   int i;
+
+  memset(&probe, 0, sizeof(probe));
+  probe.kind = ENTITY_OBSTACLE;
+  probe.variant = OBSTACLE_BARRIER;
+  probe.positionZ = rowZ;
+  probe.depth = 0.55f;
+  probe.width = GAME_CONFIG.laneWidth * 0.88f;
+  probe.height = 1.55f;
+  freePick = pick_clear_lane(seed, seg, &probe, &ctx);
   seed = freePick.seed;
 
   for (i = 0; i < 3; i++) {
@@ -405,11 +692,12 @@ static uint32_t spawn_dodge_row(WorldSegment *seg, float rowZ,
     {
       ChanceResult variantRoll =
           chance(seed, 0.55f + ctx.difficulty * 0.2f);
+      GameEntity obstacle;
       seed = variantRoll.seed;
-      push_entity(seg,
-                  make_obstacle(lane, rowZ,
-                                variantRoll.hit ? OBSTACLE_BARRIER
-                                                : OBSTACLE_CRATE));
+      obstacle = make_obstacle(
+          lane, rowZ,
+          variantRoll.hit ? OBSTACLE_BARRIER : OBSTACLE_CRATE);
+      push_entity_if_clear(seg, obstacle, &ctx);
     }
   }
   return seed;
@@ -417,19 +705,18 @@ static uint32_t spawn_dodge_row(WorldSegment *seg, float rowZ,
 
 static uint32_t spawn_train_row(WorldSegment *seg, float rowZ,
                                 SpawnContext ctx, uint32_t seed) {
-  LanePick lanePick = pick_lane(seed);
-  float movingChance = 0.25f + ctx.difficulty * 0.35f;
+  float movingChance = 0.35f + ctx.difficulty * 0.5f;
   ChanceResult movingRoll;
   IntResult carsRoll;
   RandomResult speedRoll;
+  GameEntity prototype;
+  LanePick lanePick;
   int cars;
-  bool oncoming;
   float speed;
   GameEntity train;
   int roofCount;
   int i;
 
-  seed = lanePick.seed;
   movingRoll = chance(seed, movingChance);
   seed = movingRoll.seed;
   carsRoll =
@@ -442,11 +729,24 @@ static uint32_t spawn_train_row(WorldSegment *seg, float rowZ,
   if (cars < 2) {
     cars = 2;
   }
-  oncoming = movingRoll.hit;
-  speed = oncoming ? 4.0f + speedRoll.value * 5.0f + ctx.difficulty * 5.0f
-                   : 0.0f;
+  speed = movingRoll.hit ? 4.0f + speedRoll.value * 5.0f + ctx.difficulty * 5.0f
+                         : 0.0f;
+
+  memset(&prototype, 0, sizeof(prototype));
+  prototype.kind = ENTITY_TRAIN;
+  prototype.positionZ = rowZ + 10.0f;
+  prototype.length = (float)cars * 7.2f;
+  prototype.speed = speed;
+  prototype.cars = cars;
+  lanePick = pick_clear_lane(seed, seg, &prototype, &ctx);
+  seed = lanePick.seed;
   train = make_train(lanePick.value, rowZ + 10.0f, speed, cars);
-  push_entity(seg, train);
+  if (!push_entity_if_clear(seg, train, &ctx)) {
+    train = make_train(lanePick.value, rowZ + 10.0f, 0.0f, cars);
+    if (!push_entity_if_clear(seg, train, &ctx)) {
+      return seed;
+    }
+  }
 
   roofCount = 3 + cars * 2;
   if (roofCount > 8) {
@@ -520,16 +820,21 @@ static uint32_t spawn_dual_train_row(WorldSegment *seg, float rowZ,
       RandomResult offsetRoll;
       float speed;
       seed = speedRoll.seed;
-      movingRoll = chance(seed, 0.3f + ctx.difficulty * 0.25f);
+      movingRoll = chance(seed, 0.45f + ctx.difficulty * 0.35f);
       seed = movingRoll.seed;
       speed = movingRoll.hit
                   ? 3.5f + speedRoll.value * 4.5f + ctx.difficulty * 4.0f
                   : 0.0f;
       offsetRoll = next_random(seed);
       seed = offsetRoll.seed;
-      push_entity(seg,
-                  make_train(lane, rowZ + 8.0f + offsetRoll.value * 4.0f,
-                             speed, cars));
+      GameEntity trainCandidate;
+      seed = offsetRoll.seed;
+      trainCandidate =
+          make_train(lane, rowZ + 8.0f + offsetRoll.value * 4.0f, speed, cars);
+      if (!push_entity_if_clear(seg, trainCandidate, &ctx)) {
+        trainCandidate.speed = 0.0f;
+        push_entity_if_clear(seg, trainCandidate, &ctx);
+      }
     }
   }
   return seed;
@@ -567,16 +872,19 @@ static uint32_t spawn_mixed_row(WorldSegment *seg, float rowZ,
   int maxExclusive;
   int i;
 
-  trainRoll = chance(seed, 0.06f + ctx.difficulty * 0.1f);
+  trainRoll = chance(seed, 0.1f + ctx.difficulty * 0.16f);
   seed = trainRoll.seed;
   if (trainRoll.hit) {
-    LanePick lanePick = pick_lane(seed);
+    GameEntity prototype;
+    LanePick lanePick;
     ChanceResult movingRoll;
     RandomResult speedRoll;
     int cars;
     GameEntity train;
-    seed = lanePick.seed;
-    blocked[lanePick.value + 1] = true;
+    float trainSpeed;
+    bool trainPlaced;
+
+    memset(&prototype, 0, sizeof(prototype));
     movingRoll = chance(seed, 0.5f);
     seed = movingRoll.seed;
     speedRoll = next_random(seed);
@@ -585,23 +893,38 @@ static uint32_t spawn_mixed_row(WorldSegment *seg, float rowZ,
     if (cars < 2) {
       cars = 2;
     }
-    train = make_train(
-        lanePick.value, rowZ + 5.0f,
-        movingRoll.hit ? 2.5f + speedRoll.value * 4.0f + ctx.difficulty * 3.0f
-                       : 0.0f,
-        cars);
-    push_entity(seg, train);
-    for (i = 0; i < 4; i++) {
-      float z = train.positionZ - 1.6f - (float)i * 1.5f;
-      if (z < train.positionZ - train.length + 1.0f) {
-        break;
+    trainSpeed = movingRoll.hit
+                     ? 2.5f + speedRoll.value * 4.0f + ctx.difficulty * 3.0f
+                     : 0.0f;
+    prototype.kind = ENTITY_TRAIN;
+    prototype.positionZ = rowZ + 5.0f;
+    prototype.length = (float)cars * 7.2f;
+    prototype.speed = trainSpeed;
+    prototype.cars = cars;
+    lanePick = pick_clear_lane(seed, seg, &prototype, &ctx);
+    seed = lanePick.seed;
+    blocked[lanePick.value + 1] = true;
+    train = make_train(lanePick.value, rowZ + 5.0f, trainSpeed, cars);
+    trainPlaced = push_entity_if_clear(seg, train, &ctx);
+    if (!trainPlaced) {
+      train = make_train(lanePick.value, rowZ + 5.0f, 0.0f, cars);
+      trainPlaced = push_entity_if_clear(seg, train, &ctx);
+    }
+    if (!trainPlaced) {
+      blocked[lanePick.value + 1] = false;
+    } else {
+      for (i = 0; i < 4; i++) {
+        float z = train.positionZ - 1.6f - (float)i * 1.5f;
+        if (z < train.positionZ - train.length + 1.0f) {
+          break;
+        }
+        push_entity(seg, make_coin(lanePick.value, z,
+                                   GAME_CONFIG.trainRoofY + 1.05f));
       }
-      push_entity(seg, make_coin(lanePick.value, z,
-                                 GAME_CONFIG.trainRoofY + 1.05f));
     }
   }
 
-  maxExclusive = 1 + (int)floor((double)(ctx.difficulty * 0.75f));
+  maxExclusive = 1 + (int)floor((double)(ctx.difficulty * 2.0f));
   if (maxExclusive > 2) {
     maxExclusive = 2;
   }
@@ -625,8 +948,14 @@ static uint32_t spawn_mixed_row(WorldSegment *seg, float rowZ,
     variantRoll = pick_index(seed, 4);
     seed = variantRoll.seed;
     variant = variants[variantRoll.value];
+    {
+      GameEntity obstacle = make_obstacle(lane, rowZ, variant);
+      if (!push_entity_if_clear(seg, obstacle, &ctx)) {
+        blocked[lane + 1] = true;
+        continue;
+      }
+    }
     blocked[lane + 1] = true;
-    push_entity(seg, make_obstacle(lane, rowZ, variant));
     placed += 1;
   }
 
@@ -649,7 +978,7 @@ static uint32_t spawn_mixed_row(WorldSegment *seg, float rowZ,
 static uint32_t spawn_pattern(WorldSegment *seg, float startZ,
                               SpawnContext ctx) {
   uint32_t seed = ctx.seed;
-  float gapScale = 1.0f - ctx.difficulty * 0.18f;
+  float gapScale = 1.0f - ctx.difficulty * 0.35f;
   IntResult beatPick = pick_index(seed, BEAT_COUNT);
   const BeatSeq *beat;
   RowKind rows[16];
@@ -665,7 +994,7 @@ static uint32_t spawn_pattern(WorldSegment *seg, float startZ,
   for (i = 0; i < beat->count && rowCount < 16; i++) {
     rows[rowCount++] = beat->rows[i];
   }
-  extraRows = (int)floor((double)(ctx.difficulty * 0.5f));
+  extraRows = (int)floor((double)(ctx.difficulty * 2.0f));
   for (i = 0; i < extraRows && rowCount < 16; i++) {
     IntResult extraPick = pick_index(seed, beat->count);
     seed = extraPick.seed;
@@ -746,7 +1075,7 @@ static uint32_t spawn_pattern(WorldSegment *seg, float startZ,
 
 static void create_segment(WorldSegment *out, float startZ, uint32_t seed,
                            float difficulty, CheatFlags cheats,
-                           uint32_t *outSeed) {
+                           const GameState *world, uint32_t *outSeed) {
   SpawnContext ctx;
   memset(out, 0, sizeof(*out));
   out->id = create_segment_id();
@@ -756,6 +1085,7 @@ static void create_segment(WorldSegment *out, float startZ, uint32_t seed,
   ctx.seed = seed;
   ctx.difficulty = difficulty;
   ctx.cheats = cheats;
+  ctx.world = world;
   *outSeed = spawn_pattern(out, startZ, ctx);
 }
 
@@ -861,6 +1191,25 @@ bool has_passable_route(const GameEntity *entities, int count) {
   return true;
 }
 
+static bool segment_has_spatial_conflicts(const GameEntity *entities, int count) {
+  int i;
+  int j;
+
+  for (i = 0; i < count; i++) {
+    for (j = i + 1; j < count; j++) {
+      if (entities_lane_conflict(&entities[i], &entities[j])) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+static bool segment_layout_valid(const GameEntity *entities, int count) {
+  return has_passable_route(entities, count) &&
+         !segment_has_spatial_conflicts(entities, count);
+}
+
 void spawn_world_objects(GameState *state) {
   uint32_t seed;
   float nextSegmentZ;
@@ -894,21 +1243,25 @@ void spawn_world_objects(GameState *state) {
     if (isFirstStretch) {
       create_tutorial_segment(&created, nextSegmentZ, seed, &newSeed);
     } else {
-      create_segment(&created, nextSegmentZ, seed, difficulty, state->cheats,
-                     &newSeed);
+      int retry;
+      float retryDiff = difficulty;
+      create_segment(&created, nextSegmentZ, seed, retryDiff, state->cheats,
+                     state, &newSeed);
+      seed = newSeed;
+      for (retry = 0;
+           retry < 3 &&
+           !segment_layout_valid(created.entities, created.entityCount);
+           retry++) {
+        retryDiff -= 0.2f;
+        if (retryDiff < 0.0f) {
+          retryDiff = 0.0f;
+        }
+        create_segment(&created, nextSegmentZ, seed, retryDiff, state->cheats,
+                       state, &newSeed);
+        seed = newSeed;
+      }
     }
     seed = newSeed;
-
-    if (!isFirstStretch &&
-        !has_passable_route(created.entities, created.entityCount)) {
-      float retryDiff = difficulty - 0.2f;
-      if (retryDiff < 0.0f) {
-        retryDiff = 0.0f;
-      }
-      create_segment(&created, nextSegmentZ, seed, retryDiff, state->cheats,
-                     &newSeed);
-      seed = newSeed;
-    }
 
     state->world.segments[state->world.segmentCount++] = created;
     nextSegmentZ -= GAME_CONFIG.segmentLength;
@@ -927,9 +1280,18 @@ void spawn_world_objects(GameState *state) {
     while (state->world.segmentCount < 5 &&
            state->world.segmentCount < MAX_SEGMENTS) {
       WorldSegment created;
-      create_segment(&created, nextSegmentZ, seed, 0.0f, state->cheats,
+      int retry;
+      create_segment(&created, nextSegmentZ, seed, 0.0f, state->cheats, state,
                      &newSeed);
       seed = newSeed;
+      for (retry = 0;
+           retry < 3 &&
+           !segment_layout_valid(created.entities, created.entityCount);
+           retry++) {
+        create_segment(&created, nextSegmentZ, seed, 0.0f, state->cheats, state,
+                       &newSeed);
+        seed = newSeed;
+      }
       state->world.segments[state->world.segmentCount++] = created;
       nextSegmentZ -= GAME_CONFIG.segmentLength;
     }

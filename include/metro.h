@@ -42,6 +42,8 @@ typedef struct GameConfig {
   float gravity;
   float jumpVelocity;
   float jumpClearanceY;
+  float fastFallGravityScale;
+  float fastFallMinVelocity;
   float slideDurationSeconds;
   float coyoteSeconds;
   float inputBufferSeconds;
@@ -249,6 +251,7 @@ typedef struct PlayerState {
   float          coyoteSeconds;
   float          jumpBufferSeconds;
   float          slideBufferSeconds;
+  bool           fastFalling;
   float          boardRecoverySeconds;
   uint32_t       rideTrainId; /* 0 = none */
   bool           hasRideTrain;
@@ -330,6 +333,7 @@ typedef struct GameCommand {
 typedef struct InputState {
   int         count;
   GameCommand commands[MAX_COMMANDS];
+  bool        slideHeld;
 } InputState;
 
 typedef struct GameState {
@@ -436,7 +440,7 @@ bool is_behind_despawn_line(float positionZ, float playerZ, float despawnDistanc
 /* Player / train / input                                                     */
 /* -------------------------------------------------------------------------- */
 
-void update_player(GameState *state, float dt);
+void update_player(GameState *state, const InputState *input, float dt);
 void apply_input(GameState *state, const InputState *input);
 
 bool          is_above_train_roof(float playerY);
@@ -470,8 +474,10 @@ bool   collision_reason_for_entity(const GameEntity *entity, CollisionReason *ou
 bool   can_avoid_by_jump(const GameEntity *entity);
 bool   can_avoid_by_slide(const GameEntity *entity);
 bool   entities_collide(const PlayerState *player, const GameEntity *entity);
+bool   entities_collide_swept(const PlayerState *player, const GameEntity *entity,
+                              float playerTravelZ, float entityTravelZ);
 
-void detect_collisions(GameState *state);
+void detect_collisions(GameState *state, float dt);
 void detect_near_misses(GameState *state);
 void collect_items(GameState *state);
 void attract_coins(GameState *state, float dt);

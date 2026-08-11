@@ -131,14 +131,14 @@ static void apply_command(GameState *state, GameCommand command) {
       state->player.movement.remainingSeconds = 0.0f;
       state->player.coyoteSeconds = 0.0f;
       state->player.jumpBufferSeconds = 0.0f;
+      state->player.fastFalling = false;
       memset(&ev, 0, sizeof(ev));
       ev.type = EVENT_PLAYER_JUMPED;
       append_event(state, ev);
       return;
     }
     case CMD_SLIDE: {
-      bool canSlideFromRun;
-      bool canDiveSlide;
+      bool isAirborne;
       if (has_effect(state->effects, state->effectCount, POWERUP_BOOST) ||
           state->cheats.fly) {
         return;
@@ -146,15 +146,23 @@ static void apply_command(GameState *state, GameCommand command) {
       if (state->player.movement.type == MOVE_SLIDING) {
         return;
       }
-      canSlideFromRun = state->player.movement.type == MOVE_RUNNING;
-      canDiveSlide =
-          (state->player.movement.type == MOVE_JUMPING ||
-           state->player.movement.type == MOVE_FALLING) &&
-          state->player.position.y <= GAME_CONFIG.trainRoofY + 0.5f;
-      if (!canSlideFromRun && !canDiveSlide) {
+      isAirborne =
+          state->player.movement.type == MOVE_JUMPING ||
+          state->player.movement.type == MOVE_FALLING;
+      if (isAirborne) {
+        /* Air: fast-fall only — never crouch/slide. */
+        state->player.fastFalling = true;
+        state->player.movement.type = MOVE_FALLING;
+        if (state->player.velocityY > -GAME_CONFIG.fastFallMinVelocity) {
+          state->player.velocityY = -GAME_CONFIG.fastFallMinVelocity;
+        }
+        return;
+      }
+      if (state->player.movement.type != MOVE_RUNNING) {
         state->player.slideBufferSeconds = GAME_CONFIG.inputBufferSeconds;
         return;
       }
+      state->player.fastFalling = false;
       state->player.velocityY = 0.0f;
       state->player.movement.type = MOVE_SLIDING;
       state->player.movement.remainingSeconds =
@@ -185,5 +193,19 @@ void apply_input(GameState *state, const InputState *input) {
   }
   for (i = 0; i < input->count; i++) {
     apply_command(state, input->commands[i]);
+  }
+  /* Held ↓ while airborne: reinforce dive every frame (input-edge independent). */
+  if (input->slideHeld &&
+      state->status.type == STATUS_RUNNING &&
+      state->player.movement.type != MOVE_STUNNED &&
+      !has_effect(state->effects, state->effectCount, POWERUP_BOOST) &&
+      !state->cheats.fly &&
+      (state->player.movement.type == MOVE_JUMPING ||
+       state->player.movement.type == MOVE_FALLING)) {
+    state->player.fastFalling = true;
+    state->player.movement.type = MOVE_FALLING;
+    if (state->player.velocityY > -GAME_CONFIG.fastFallMinVelocity) {
+      state->player.velocityY = -GAME_CONFIG.fastFallMinVelocity;
+    }
   }
 }

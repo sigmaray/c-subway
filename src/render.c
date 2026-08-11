@@ -34,9 +34,11 @@
 #define COL_HURDLE_BASE 0xFF455A64u
 #define COL_HURDLE_ARROW 0xFF00E5FFu
 #define COL_HURDLE_GLOW 0xFFFFF59Du
-#define COL_OVERHEAD 0xFFAA00FFu
-#define COL_OVERHEAD_POST 0xFF455A64u
+#define COL_OVERHEAD 0xFFFFD600u
+#define COL_OVERHEAD_STRIPE 0xFF212121u
+#define COL_OVERHEAD_POST 0xFF546E7Au
 #define COL_OVERHEAD_LIGHT 0xFFFFF8E1u
+#define COL_OVERHEAD_BRACE 0xFF78909Cu
 #define COL_CRATE 0xFFEF6C00u
 #define COL_CRATE_STRIPE 0xFFFFD600u
 #define COL_TRAIN 0xFF00BCD4u
@@ -1172,6 +1174,44 @@ static void draw_train_car(Framebuffer *fb, const CameraTransform *cam,
   }
 }
 
+/* Overhead duck bar — Subway Surfers-style hazard stripe beam on posts. */
+static void draw_slide_bar(Framebuffer *fb, const CameraTransform *cam,
+                           const CamBasis *basis, float laneX, Vec3 center,
+                           Vec3 half) {
+  float postX = 1.05f;
+  float postTop = center.y + half.y * 0.15f;
+  float beamY = center.y;
+  int stripe;
+
+  /* Support posts from ground to beam */
+  draw_box(fb, cam, basis, vec3(laneX - postX, postTop * 0.5f, center.z),
+           vec3(0.1f, postTop * 0.5f, 0.1f), COL_OVERHEAD_POST);
+  draw_box(fb, cam, basis, vec3(laneX + postX, postTop * 0.5f, center.z),
+           vec3(0.1f, postTop * 0.5f, 0.1f), COL_OVERHEAD_POST);
+
+  /* Cross braces */
+  draw_box(fb, cam, basis, vec3(laneX - postX, beamY - 0.15f, center.z),
+           vec3(0.14f, 0.08f, 0.14f), COL_OVERHEAD_BRACE);
+  draw_box(fb, cam, basis, vec3(laneX + postX, beamY - 0.15f, center.z),
+           vec3(0.14f, 0.08f, 0.14f), COL_OVERHEAD_BRACE);
+
+  /* Main hazard beam */
+  draw_box(fb, cam, basis, vec3(laneX, beamY, center.z),
+           vec3(half.x * 1.05f, half.y * 0.55f, half.z * 0.95f), COL_OVERHEAD);
+  for (stripe = 0; stripe < 6; stripe++) {
+    float sx = laneX - half.x * 0.85f + (float)stripe * half.x * 0.34f;
+    draw_box(fb, cam, basis, vec3(sx, beamY, center.z),
+             vec3(half.x * 0.14f, half.y * 0.58f, half.z * 1.02f),
+             (stripe % 2 == 0) ? COL_OVERHEAD_STRIPE : COL_OVERHEAD);
+  }
+
+  /* Warning lights under the beam */
+  draw_box(fb, cam, basis, vec3(laneX - 0.55f, beamY - half.y * 0.7f, center.z),
+           vec3(0.12f, 0.08f, 0.12f), COL_OVERHEAD_LIGHT);
+  draw_box(fb, cam, basis, vec3(laneX + 0.55f, beamY - half.y * 0.7f, center.z),
+           vec3(0.12f, 0.08f, 0.12f), COL_OVERHEAD_LIGHT);
+}
+
 /* Low jump hurdle: two posts, striped top rail, upward chevron hint. */
 static void draw_jump_hurdle(Framebuffer *fb, const CameraTransform *cam,
                              const CamBasis *basis, Vec3 center, Vec3 half,
@@ -1261,14 +1301,7 @@ static void draw_entity(Framebuffer *fb, const CameraTransform *cam,
       } else if (e->variant == OBSTACLE_LOW_BARRIER) {
         draw_jump_hurdle(fb, cam, basis, b.center, half, time);
       } else if (e->variant == OBSTACLE_OVERHEAD) {
-        draw_box(fb, cam, basis, b.center, half, COL_OVERHEAD);
-        draw_box(fb, cam, basis, vec3(laneX - 1.05f, 1.0f, e->positionZ),
-                 vec3(0.1f, 1.1f, 0.1f), COL_OVERHEAD_POST);
-        draw_box(fb, cam, basis, vec3(laneX + 1.05f, 1.0f, e->positionZ),
-                 vec3(0.1f, 1.1f, 0.1f), COL_OVERHEAD_POST);
-        draw_box(fb, cam, basis,
-                 vec3(laneX, b.center.y - 0.2f, e->positionZ + 0.05f),
-                 vec3(0.18f, 0.1f, 0.18f), COL_OVERHEAD_LIGHT);
+        draw_slide_bar(fb, cam, basis, laneX, b.center, half);
       } else {
         draw_box(fb, cam, basis, b.center, half, COL_CRATE);
         draw_box(fb, cam, basis,

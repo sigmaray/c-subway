@@ -155,27 +155,24 @@ static bool try_buffered_jump(PlayerState *player) {
   player->movement.remainingSeconds = 0.0f;
   player->coyoteSeconds = 0.0f;
   player->jumpBufferSeconds = 0.0f;
+  player->fastFalling = false;
   return true;
 }
 
 static bool try_buffered_slide(PlayerState *player, float supportY) {
-  bool canSlide;
   if (player->slideBufferSeconds <= 0.0f) {
     return false;
   }
-  canSlide =
-      player->movement.type == MOVE_RUNNING ||
-      ((player->movement.type == MOVE_JUMPING ||
-        player->movement.type == MOVE_FALLING) &&
-       player->position.y <= supportY + 1.4f);
-  if (!canSlide) {
+  /* Slide/crouch only while running on the ground. */
+  if (player->movement.type != MOVE_RUNNING) {
     return false;
   }
+  (void)supportY;
   player->velocityY = 0.0f;
-  player->position.y = supportY;
   player->movement.type = MOVE_SLIDING;
   player->movement.remainingSeconds = GAME_CONFIG.slideDurationSeconds;
   player->slideBufferSeconds = 0.0f;
+  player->fastFalling = false;
   return true;
 }
 
@@ -207,7 +204,8 @@ static void update_boost_hover(PlayerState *player, float dt) {
 static void update_vertical(PlayerState *player,
                             float dt,
                             float supportY,
-                            bool canMountTrain) {
+                            bool canMountTrain,
+                            bool fastFalling) {
   float gravityScale;
   float nextVelocityY;
   float nextY;
@@ -264,18 +262,34 @@ static void update_vertical(PlayerState *player,
     return;
   }
 
-  gravityScale =
-      (fabs(player->velocityY) < 2.5f && player->velocityY > 0.0f) ? 0.72f
-                                                                   : 1.0f;
-  nextVelocityY =
-      player->velocityY - GAME_CONFIG.gravity * gravityScale * dt;
-  nextY = player->position.y + nextVelocityY * dt;
+  if (fastFalling) {
+    /* Position slam — land from apex in a couple of frames regardless of dt. */
+    gravityScale = GAME_CONFIG.fastFallGravityScale;
+    nextVelocityY = -GAME_CONFIG.fastFallMinVelocity;
+    if (player->velocityY < nextVelocityY) {
+      nextVelocityY = player->velocityY - GAME_CONFIG.gravity * gravityScale * dt;
+    }
+    nextY = player->position.y + nextVelocityY * dt;
+    /* Extra snap so a single press is visibly instant. */
+    if (nextY > supportY) {
+      float snap = GAME_CONFIG.fastFallMinVelocity * 1.75f * dt;
+      nextY -= snap;
+    }
+  } else {
+    gravityScale =
+        (fabs(player->velocityY) < 2.5f && player->velocityY > 0.0f) ? 0.72f
+                                                                     : 1.0f;
+    nextVelocityY =
+        player->velocityY - GAME_CONFIG.gravity * gravityScale * dt;
+    nextY = player->position.y + nextVelocityY * dt;
+  }
 
   if (canMountTrain && nextY <= GAME_CONFIG.trainRoofY &&
       nextVelocityY <= 0.0f) {
     player->position.y = GAME_CONFIG.trainRoofY;
     player->velocityY = 0.0f;
     player->movement.type = MOVE_RUNNING;
+    player->fastFalling = false;
     player->coyoteSeconds = GAME_CONFIG.coyoteSeconds;
     return;
   }
@@ -284,6 +298,7 @@ static void update_vertical(PlayerState *player,
     player->position.y = supportY;
     player->velocityY = 0.0f;
     player->movement.type = MOVE_RUNNING;
+    player->fastFalling = false;
     player->coyoteSeconds = GAME_CONFIG.coyoteSeconds;
     return;
   }
@@ -295,7 +310,7 @@ static void update_vertical(PlayerState *player,
   player->movement.remainingSeconds = 0.0f;
 }
 
-void update_player(GameState *state, float dt) {
+void update_player(GameState *state, const InputState *input, float dt) {
   GameEntity flat[MAX_FLATTEN_ENTITIES];
   int flatCount;
   PlayerState player;
@@ -303,6 +318,9 @@ void update_player(GameState *state, float dt) {
   bool boosting;
   bool wasAirborne;
   bool landingTrain;
+  bool slideHeld;
+  bool isAirborne;
+  bool wantFastFall;
   float supportY;
   const GameEntity *ride;
   int i;
@@ -343,7 +361,21 @@ void update_player(GameState *state, float dt) {
   }
 
   wasAirborne = !player_is_grounded(&player);
-  update_vertical(&player, dt, supportY, landingTrain);
+  slideHeld = input != NULL && input->slideHeld;
+  isAirborne =
+      player.movement.type == MOVE_JUMPING ||
+      player.movement.type == MOVE_FALLING;
+  if (slideHeld && isAirborne) {
+    player.fastFalling = true;
+  }
+  wantFastFall = player.fastFalling && isAirborne;
+
+  if (wantFastFall &&
+      player.velocityY > -GAME_CONFIG.fastFallMinVelocity) {
+    player.velocityY = -GAME_CONFIG.fastFallMinVelocity;
+  }
+
+  update_vertical(&player, dt, supportY, landingTrain, wantFastFall);
 
   if (try_buffered_jump(&player)) {
     state->player = player;

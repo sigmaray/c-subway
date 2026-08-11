@@ -24,8 +24,13 @@ struct Platform {
   int height;
   uint32_t *pixels;
   int running;
+  int slideHeld;
   InputState pending;
 };
+
+static int is_slide_vk(WPARAM vk) {
+  return vk == 'S' || vk == VK_DOWN;
+}
 
 static Platform *g_platform;
 
@@ -122,8 +127,20 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam,
       PostQuitMessage(0);
       return 0;
     case WM_KEYDOWN:
-      if (p != NULL && (lParam & (1L << 30)) == 0) {
-        handle_vk(wParam, &p->pending);
+      if (p != NULL) {
+        if (is_slide_vk(wParam)) {
+          if ((lParam & (1L << 30)) == 0) {
+            p->slideHeld = 1;
+            push_cmd(&p->pending, CMD_SLIDE);
+          }
+        } else if ((lParam & (1L << 30)) == 0) {
+          handle_vk(wParam, &p->pending);
+        }
+      }
+      return 0;
+    case WM_KEYUP:
+      if (p != NULL && is_slide_vk(wParam)) {
+        p->slideHeld = 0;
       }
       return 0;
     case WM_ERASEBKGND:
@@ -247,6 +264,10 @@ int platform_poll(Platform *p, InputState *input) {
     p->pending = empty_input();
   }
 
+  p->slideHeld =
+      (GetAsyncKeyState(VK_DOWN) & 0x8000) != 0 ||
+      (GetAsyncKeyState('S') & 0x8000) != 0;
+  input->slideHeld = p->slideHeld != 0;
   return p->running;
 }
 

@@ -10,6 +10,8 @@ const GameConfig GAME_CONFIG = {
   /* gravity */                38.0f,
   /* jumpVelocity */           16.2f,
   /* jumpClearanceY */         0.75f,
+  /* fastFallGravityScale */   18.0f,
+  /* fastFallMinVelocity */    55.0f,
   /* slideDurationSeconds */   0.7f,
   /* coyoteSeconds */          0.1f,
   /* inputBufferSeconds */     0.14f,
