@@ -37,6 +37,29 @@ static void restart_run(GameState *state) {
   append_event(state, ev);
 }
 
+static void apply_speed_mode_immediate(GameState *state) {
+  switch (state->cheats.speedMode) {
+    case SPEED_SUPER_HIGH:
+      state->speed = GAME_CONFIG.maximumSpeed * 1.4f;
+      break;
+    case SPEED_HIGH:
+      state->speed = GAME_CONFIG.maximumSpeed;
+      break;
+    case SPEED_SUPER_LOW:
+      state->speed = clamp_f(state->speed, GAME_CONFIG.initialSpeed * 0.28f,
+                             GAME_CONFIG.initialSpeed * 0.38f);
+      break;
+    case SPEED_LOW:
+      state->speed = clamp_f(state->speed, GAME_CONFIG.initialSpeed * 0.45f,
+                             GAME_CONFIG.initialSpeed * 0.65f);
+      break;
+    default:
+      state->speed = clamp_f(state->speed, GAME_CONFIG.initialSpeed,
+                             GAME_CONFIG.maximumSpeed);
+      break;
+  }
+}
+
 static void apply_command(GameState *state, GameCommand command) {
   GameEvent ev;
 
@@ -45,7 +68,12 @@ static void apply_command(GameState *state, GameCommand command) {
       state->muted = !state->muted;
       return;
     case CMD_TOGGLE_CHEAT:
-      state->cheats = toggle_cheat_flag(state->cheats, command.cheatId);
+      if (command.cheatId == CHEAT_CYCLE_SPEED) {
+        state->cheats = toggle_cheat_flag(state->cheats, command.cheatId);
+        apply_speed_mode_immediate(state);
+      } else {
+        state->cheats = toggle_cheat_flag(state->cheats, command.cheatId);
+      }
       purge_blocked_power_ups(state);
       return;
     case CMD_RESTART:

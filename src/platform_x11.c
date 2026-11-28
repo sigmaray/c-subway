@@ -115,7 +115,7 @@ static void handle_key(KeySym key, InputState *input) {
       break;
     case XK_2:
     case XK_KP_2:
-      push_cheat(input, CHEAT_MAX_SPEED);
+      push_cheat(input, CHEAT_CYCLE_SPEED);
       break;
     case XK_3:
     case XK_KP_3:
@@ -128,6 +128,10 @@ static void handle_key(KeySym key, InputState *input) {
     case XK_5:
     case XK_KP_5:
       push_cheat(input, CHEAT_NO_BOOST);
+      break;
+    case XK_6:
+    case XK_KP_6:
+      push_cheat(input, CHEAT_CYCLE_LIGHTING);
       break;
     default:
       break;

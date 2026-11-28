@@ -5,7 +5,7 @@ static uint32_t g_next_entity = 1;
 static uint32_t g_next_segment = 1;
 
 const CheatFlags DEFAULT_CHEATS = {
-  false, false, false, false, false
+  false, SPEED_NORMAL, false, false, false, LIGHT_DAY
 };
 
 void reset_identifiers(void) {
@@ -104,13 +104,45 @@ bool is_magnet_active(const ActiveEffect *effects, int count, const CheatFlags *
   return has_effect(effects, count, POWERUP_MAGNET);
 }
 
+SpeedMode cycle_speed_mode(SpeedMode mode) {
+  switch (mode) {
+    case SPEED_HIGH:
+      return SPEED_SUPER_HIGH;
+    case SPEED_SUPER_HIGH:
+      return SPEED_SUPER_LOW;
+    case SPEED_SUPER_LOW:
+      return SPEED_LOW;
+    case SPEED_LOW:
+      return SPEED_NORMAL;
+    default:
+      return SPEED_HIGH;
+  }
+}
+
+LightingMode cycle_lighting_mode(LightingMode mode) {
+  switch (mode) {
+    case LIGHT_EVENING:
+      return LIGHT_NIGHT;
+    case LIGHT_NIGHT:
+      return LIGHT_LATE_NIGHT;
+    case LIGHT_LATE_NIGHT:
+      return LIGHT_EARLY_MORN;
+    case LIGHT_EARLY_MORN:
+      return LIGHT_MORNING;
+    case LIGHT_MORNING:
+      return LIGHT_DAY;
+    default:
+      return LIGHT_EVENING;
+  }
+}
+
 CheatFlags toggle_cheat_flag(CheatFlags cheats, CheatId id) {
   switch (id) {
     case CHEAT_IMMORTAL:
       cheats.immortal = !cheats.immortal;
       break;
-    case CHEAT_MAX_SPEED:
-      cheats.maxSpeed = !cheats.maxSpeed;
+    case CHEAT_CYCLE_SPEED:
+      cheats.speedMode = cycle_speed_mode(cheats.speedMode);
       break;
     case CHEAT_FLY:
       cheats.fly = !cheats.fly;
@@ -121,13 +153,17 @@ CheatFlags toggle_cheat_flag(CheatFlags cheats, CheatId id) {
     case CHEAT_NO_BOOST:
       cheats.noBoost = !cheats.noBoost;
       break;
+    case CHEAT_CYCLE_LIGHTING:
+      cheats.lightingMode = cycle_lighting_mode(cheats.lightingMode);
+      break;
   }
   return cheats;
 }
 
 bool is_cheat_active(CheatFlags cheats) {
-  return cheats.immortal || cheats.maxSpeed || cheats.fly ||
-         cheats.noMagnets || cheats.noBoost;
+  return cheats.immortal || cheats.speedMode != SPEED_NORMAL || cheats.fly ||
+         cheats.noMagnets || cheats.noBoost ||
+         cheats.lightingMode != LIGHT_DAY;
 }
 
 void create_empty_world(WorldState *out) {

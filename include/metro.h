@@ -198,12 +198,30 @@ typedef enum MovementType {
   MOVE_STUNNED
 } MovementType;
 
+typedef enum SpeedMode {
+  SPEED_NORMAL = 0,
+  SPEED_HIGH,
+  SPEED_SUPER_HIGH,
+  SPEED_SUPER_LOW,
+  SPEED_LOW
+} SpeedMode;
+
+typedef enum LightingMode {
+  LIGHT_DAY = 0,
+  LIGHT_EVENING,
+  LIGHT_NIGHT,
+  LIGHT_LATE_NIGHT,
+  LIGHT_EARLY_MORN,
+  LIGHT_MORNING
+} LightingMode;
+
 typedef enum CheatId {
   CHEAT_IMMORTAL = 0,
-  CHEAT_MAX_SPEED,
+  CHEAT_CYCLE_SPEED,
   CHEAT_FLY,
   CHEAT_NO_MAGNETS,
-  CHEAT_NO_BOOST
+  CHEAT_NO_BOOST,
+  CHEAT_CYCLE_LIGHTING
 } CheatId;
 
 typedef enum CommandType {
@@ -308,11 +326,12 @@ typedef struct ActiveEffect {
 } ActiveEffect;
 
 typedef struct CheatFlags {
-  bool immortal;
-  bool maxSpeed;
-  bool fly;
-  bool noMagnets;
-  bool noBoost;
+  bool         immortal;
+  SpeedMode    speedMode;
+  bool         fly;
+  bool         noMagnets;
+  bool         noBoost;
+  LightingMode lightingMode;
 } CheatFlags;
 
 typedef struct GameEvent {
@@ -411,6 +430,8 @@ bool  has_effect(const ActiveEffect *effects, int count, PowerUpType type);
 float get_multiplier(const ActiveEffect *effects, int count, const CheatFlags *cheats);
 bool  is_magnet_active(const ActiveEffect *effects, int count, const CheatFlags *cheats);
 CheatFlags toggle_cheat_flag(CheatFlags cheats, CheatId id);
+SpeedMode cycle_speed_mode(SpeedMode mode);
+LightingMode cycle_lighting_mode(LightingMode mode);
 bool  is_cheat_active(CheatFlags cheats);
 
 /* -------------------------------------------------------------------------- */

@@ -1,6 +1,8 @@
-# Metro Rush (C)
+# Metro Rush
 
-C99 port of the [Metro Rush](../ts-subway) endless runner. Software-rendered 3D, no third-party libraries.
+Subway Surfers clone. Software-rendered 3D, no third-party libraries.
+
+Cross-platform. It can run on everything from Windows 98 to modern versions of Linux.
 
 ## Platforms
 

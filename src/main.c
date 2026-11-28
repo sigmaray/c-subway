@@ -22,10 +22,11 @@ static SaveData save_from_state(const GameState *state) {
 static int save_changed(const SaveData *a, const SaveData *b) {
   return a->highScore != b->highScore || a->totalCoins != b->totalCoins ||
          a->muted != b->muted || a->cheats.immortal != b->cheats.immortal ||
-         a->cheats.maxSpeed != b->cheats.maxSpeed ||
+         a->cheats.speedMode != b->cheats.speedMode ||
          a->cheats.fly != b->cheats.fly ||
          a->cheats.noMagnets != b->cheats.noMagnets ||
-         a->cheats.noBoost != b->cheats.noBoost;
+         a->cheats.noBoost != b->cheats.noBoost ||
+         a->cheats.lightingMode != b->cheats.lightingMode;
 }
 
 static void persist_if_needed(const GameState *state, SaveData *last,

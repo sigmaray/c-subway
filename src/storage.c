@@ -8,7 +8,44 @@
 #include <windows.h>
 #endif
 
-#define SAVE_VERSION 3
+#define SAVE_VERSION 6
+
+static SpeedMode migrate_speed_mode_v5(int old) {
+  switch (old) {
+    case 1:
+      return SPEED_LOW;
+    case 2:
+      return SPEED_HIGH;
+    default:
+      return SPEED_NORMAL;
+  }
+}
+
+static LightingMode migrate_lighting_mode_v5(int old) {
+  switch (old) {
+    case 1:
+      return LIGHT_EVENING;
+    case 2:
+      return LIGHT_NIGHT;
+    case 3:
+      return LIGHT_MORNING;
+    default:
+      return LIGHT_DAY;
+  }
+}
+
+static LightingMode migrate_lighting_mode_v4(int old) {
+  switch (old) {
+    case 1:
+      return LIGHT_MORNING;
+    case 2:
+      return LIGHT_DAY;
+    case 3:
+      return LIGHT_NIGHT;
+    default:
+      return LIGHT_DAY;
+  }
+}
 
 static void default_save(SaveData *out) {
   memset(out, 0, sizeof(*out));
@@ -59,6 +96,8 @@ void storage_load(SaveData *out) {
   int muted = 0;
   int immortal = 0;
   int maxSpeed = 0;
+  int speedMode = 0;
+  int lightingMode = 0;
   int fly = 0;
   int noMagnets = 0;
   int noBoost = 0;
@@ -80,7 +119,7 @@ void storage_load(SaveData *out) {
     fclose(f);
     return;
   }
-  if (version != SAVE_VERSION) {
+  if (version != SAVE_VERSION && version != 3 && version != 4 && version != 5) {
     fclose(f);
     return;
   }
@@ -116,16 +155,46 @@ void storage_load(SaveData *out) {
     fclose(f);
     return;
   }
+  if (version >= 4) {
+    if (fscanf(f, "speedMode %d\n", &speedMode) != 1) {
+      fclose(f);
+      return;
+    }
+    if (fscanf(f, "lightingMode %d\n", &lightingMode) != 1) {
+      fclose(f);
+      return;
+    }
+  }
   fclose(f);
 
   out->highScore = highScore;
   out->totalCoins = totalCoins;
   out->muted = muted != 0;
   out->cheats.immortal = immortal != 0;
-  out->cheats.maxSpeed = maxSpeed != 0;
   out->cheats.fly = fly != 0;
   out->cheats.noMagnets = noMagnets != 0;
   out->cheats.noBoost = noBoost != 0;
+  if (version >= 4) {
+    if (speedMode >= 0 && speedMode <= (int)SPEED_LOW) {
+      if (version >= SAVE_VERSION) {
+        out->cheats.speedMode = (SpeedMode)speedMode;
+      } else {
+        out->cheats.speedMode = migrate_speed_mode_v5(speedMode);
+      }
+    }
+    if (version >= SAVE_VERSION) {
+      if (lightingMode >= 0 && lightingMode <= (int)LIGHT_MORNING) {
+        out->cheats.lightingMode = (LightingMode)lightingMode;
+      }
+    } else if (version >= 5) {
+      out->cheats.lightingMode = migrate_lighting_mode_v5(lightingMode);
+    } else {
+      out->cheats.lightingMode = migrate_lighting_mode_v4(lightingMode);
+    }
+  } else {
+    out->cheats.speedMode = maxSpeed != 0 ? SPEED_HIGH : SPEED_NORMAL;
+    out->cheats.lightingMode = LIGHT_DAY;
+  }
 }
 
 void storage_save(const SaveData *data) {
@@ -144,9 +213,15 @@ void storage_save(const SaveData *data) {
   fprintf(f, "totalCoins %d\n", data->totalCoins);
   fprintf(f, "muted %d\n", data->muted ? 1 : 0);
   fprintf(f, "immortal %d\n", data->cheats.immortal ? 1 : 0);
-  fprintf(f, "maxSpeed %d\n", data->cheats.maxSpeed ? 1 : 0);
+  fprintf(f, "maxSpeed %d\n",
+          data->cheats.speedMode == SPEED_HIGH ||
+                  data->cheats.speedMode == SPEED_SUPER_HIGH
+              ? 1
+              : 0);
   fprintf(f, "fly %d\n", data->cheats.fly ? 1 : 0);
   fprintf(f, "noMagnets %d\n", data->cheats.noMagnets ? 1 : 0);
   fprintf(f, "noBoost %d\n", data->cheats.noBoost ? 1 : 0);
+  fprintf(f, "speedMode %d\n", (int)data->cheats.speedMode);
+  fprintf(f, "lightingMode %d\n", (int)data->cheats.lightingMode);
   fclose(f);
 }

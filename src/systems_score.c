@@ -38,8 +38,31 @@ void update_difficulty(GameState *state, float dt) {
     return;
   }
 
-  if (state->cheats.maxSpeed) {
+  if (state->cheats.speedMode == SPEED_SUPER_HIGH) {
+    state->speed = GAME_CONFIG.maximumSpeed * 1.4f;
+    return;
+  }
+
+  if (state->cheats.speedMode == SPEED_HIGH) {
     state->speed = GAME_CONFIG.maximumSpeed;
+    return;
+  }
+
+  if (state->cheats.speedMode == SPEED_SUPER_LOW) {
+    nextSpeed = clamp_f(
+        state->speed + GAME_CONFIG.speedAcceleration * 0.22f * dt,
+        GAME_CONFIG.initialSpeed * 0.28f,
+        GAME_CONFIG.initialSpeed * 0.38f);
+    state->speed = nextSpeed;
+    return;
+  }
+
+  if (state->cheats.speedMode == SPEED_LOW) {
+    nextSpeed = clamp_f(
+        state->speed + GAME_CONFIG.speedAcceleration * 0.35f * dt,
+        GAME_CONFIG.initialSpeed * 0.45f,
+        GAME_CONFIG.initialSpeed * 0.65f);
+    state->speed = nextSpeed;
     return;
   }
 

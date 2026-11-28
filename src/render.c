@@ -125,6 +125,30 @@ static float *g_zbuf;
 static int g_zbuf_w;
 static int g_zbuf_h;
 static int g_show_cheats;
+static uint32_t g_sky_top;
+static uint32_t g_sky_mid;
+static uint32_t g_sky_horizon;
+static uint32_t g_fog_color;
+static Vec3 g_light_dir;
+static float g_ambient_base;
+static float g_diffuse_scale;
+static float g_fog_strength;
+static float g_fog_start;
+static float g_fog_ramp;
+static int g_show_sun;
+static int g_show_moon;
+static int g_split_shading;
+static float g_play_ambient_base;
+static float g_play_diffuse_scale;
+static float g_play_fog_strength;
+static uint32_t g_play_fog_color;
+static Vec3 g_play_light_dir;
+static float g_scene_desaturate;
+
+typedef enum {
+  SHADE_SCENE = 0,
+  SHADE_GAMEPLAY = 1
+} ShadeLayer;
 
 /* Tiny 5x7 font: bits MSB left, 5 columns packed in low 5 bits of each row. */
 static const unsigned char FONT_5X7[][7] = {
@@ -288,6 +312,18 @@ static uint32_t shade_color(uint32_t argb, float intensity) {
   return 0xFF000000u | ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
 }
 
+static uint32_t desaturate_color(uint32_t argb, float amount) {
+  int r = (int)((argb >> 16) & 0xFFu);
+  int g = (int)((argb >> 8) & 0xFFu);
+  int b = (int)(argb & 0xFFu);
+  int gray = (int)(0.299f * (float)r + 0.587f * (float)g + 0.114f * (float)b);
+  float t = clampf(amount, 0.0f, 1.0f);
+  r = (int)((float)r + ((float)gray - (float)r) * t);
+  g = (int)((float)g + ((float)gray - (float)g) * t);
+  b = (int)((float)b + ((float)gray - (float)b) * t);
+  return 0xFF000000u | ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+}
+
 static uint32_t lerp_color(uint32_t a, uint32_t b, float t) {
   int ar = (int)((a >> 16) & 0xFFu);
   int ag = (int)((a >> 8) & 0xFFu);
@@ -302,10 +338,182 @@ static uint32_t lerp_color(uint32_t a, uint32_t b, float t) {
   return 0xFF000000u | ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)bl;
 }
 
-static uint32_t apply_fog(uint32_t color, float depth) {
-  /* Keep distant geometry readable: start fog later, ramp slowly, cap blend low. */
-  float t = (depth - 48.0f) / 165.0f;
-  return lerp_color(color, FOG_COLOR, clampf(t, 0.0f, 0.38f));
+static uint32_t apply_fog_color(uint32_t color, float depth, uint32_t fogColor,
+                                float fogStrength) {
+  float t = (depth - g_fog_start) / g_fog_ramp;
+  return lerp_color(color, fogColor, clampf(t, 0.0f, fogStrength));
+}
+
+static void set_default_fog_distance(void) {
+  g_fog_start = 48.0f;
+  g_fog_ramp = 165.0f;
+}
+
+static void set_night_fog_distance(void) {
+  g_fog_start = 36.0f;
+  g_fog_ramp = 118.0f;
+}
+
+static void set_daytime_gameplay_lighting(void) {
+  g_play_ambient_base = 0.42f;
+  g_play_diffuse_scale = 0.72f;
+  g_play_fog_strength = 0.38f;
+  g_play_fog_color = FOG_COLOR;
+  g_play_light_dir = v3_norm(vec3(0.35f, 0.85f, 0.25f));
+}
+
+static void set_dim_gameplay_lighting(float brightness, uint32_t fogColor,
+                                      float fogStrength) {
+  float b = clampf(brightness, 0.45f, 1.0f);
+  g_play_ambient_base = 0.42f * b;
+  g_play_diffuse_scale = 0.72f * b;
+  g_play_fog_strength = fogStrength;
+  g_play_fog_color = fogColor;
+  g_play_light_dir = v3_norm(vec3(0.10f, 0.88f, 0.18f));
+}
+
+static void apply_night_scene_base(void) {
+  g_sky_top = 0xFF080808u;
+  g_sky_mid = 0xFF121212u;
+  g_sky_horizon = 0xFF2E2E2Eu;
+  g_fog_color = 0xFF1A1A1Au;
+  g_light_dir = v3_norm(vec3(0.10f, 0.88f, 0.18f));
+  g_show_sun = 0;
+  g_show_moon = 1;
+  g_split_shading = 1;
+}
+
+static void get_shade_params(ShadeLayer layer, float *ambient, float *diffuse,
+                             Vec3 *light, uint32_t *fogColor, float *fogStrength) {
+  if (g_split_shading && layer == SHADE_GAMEPLAY) {
+    *ambient = g_play_ambient_base;
+    *diffuse = g_play_diffuse_scale;
+    *light = g_play_light_dir;
+    *fogColor = g_play_fog_color;
+    *fogStrength = g_play_fog_strength;
+    return;
+  }
+  *ambient = g_ambient_base;
+  *diffuse = g_diffuse_scale;
+  *light = g_light_dir;
+  *fogColor = g_fog_color;
+  *fogStrength = g_fog_strength;
+}
+
+static void apply_lighting_mode(LightingMode mode) {
+  g_split_shading = 0;
+  g_scene_desaturate = 0.0f;
+  set_default_fog_distance();
+  switch (mode) {
+    case LIGHT_EVENING:
+      g_sky_top = 0xFF1A237Eu;
+      g_sky_mid = 0xFF4E342Eu;
+      g_sky_horizon = 0xFF6D4C41u;
+      g_fog_color = 0xFF3E2723u;
+      g_light_dir = v3_norm(vec3(0.70f, 0.22f, 0.15f));
+      g_ambient_base = 0.30f;
+      g_diffuse_scale = 0.46f;
+      g_fog_strength = 0.46f;
+      g_show_sun = 1;
+      g_show_moon = 0;
+      g_split_shading = 1;
+      set_daytime_gameplay_lighting();
+      break;
+    case LIGHT_NIGHT:
+      set_night_fog_distance();
+      apply_night_scene_base();
+      g_ambient_base = 0.14f;
+      g_diffuse_scale = 0.22f;
+      g_fog_strength = 0.80f;
+      g_scene_desaturate = 0.92f;
+      set_dim_gameplay_lighting(0.72f, g_fog_color, 0.76f);
+      break;
+    case LIGHT_LATE_NIGHT:
+      set_night_fog_distance();
+      apply_night_scene_base();
+      g_sky_top = 0xFF040404u;
+      g_sky_mid = 0xFF0A0A0Au;
+      g_sky_horizon = 0xFF181818u;
+      g_fog_color = 0xFF0E0E0Eu;
+      g_ambient_base = 0.10f;
+      g_diffuse_scale = 0.16f;
+      g_fog_strength = 0.84f;
+      g_scene_desaturate = 0.96f;
+      set_dim_gameplay_lighting(0.55f, g_fog_color, 0.80f);
+      break;
+    case LIGHT_EARLY_MORN:
+      set_night_fog_distance();
+      g_sky_top = 0xFF1E1E28u;
+      g_sky_mid = 0xFF404050u;
+      g_sky_horizon = 0xFF686878u;
+      g_fog_color = 0xFF303038u;
+      g_light_dir = v3_norm(vec3(0.45f, 0.55f, 0.22f));
+      g_ambient_base = 0.18f;
+      g_diffuse_scale = 0.30f;
+      g_fog_strength = 0.76f;
+      g_show_sun = 0;
+      g_show_moon = 1;
+      g_split_shading = 1;
+      g_scene_desaturate = 0.55f;
+      set_dim_gameplay_lighting(0.68f, g_fog_color, 0.72f);
+      break;
+    case LIGHT_MORNING:
+      g_sky_top = 0xFF5C6BC0u;
+      g_sky_mid = 0xFFFFB74Du;
+      g_sky_horizon = 0xFFFFCC80u;
+      g_fog_color = 0xFFFFE0B2u;
+      g_light_dir = v3_norm(vec3(0.55f, 0.45f, 0.20f));
+      g_ambient_base = 0.48f;
+      g_diffuse_scale = 0.65f;
+      g_fog_strength = 0.34f;
+      g_show_sun = 1;
+      g_show_moon = 0;
+      break;
+    default:
+      g_sky_top = SKY_TOP;
+      g_sky_mid = SKY_MID;
+      g_sky_horizon = SKY_HORIZON;
+      g_fog_color = FOG_COLOR;
+      g_light_dir = v3_norm(vec3(0.35f, 0.85f, 0.25f));
+      g_ambient_base = 0.42f;
+      g_diffuse_scale = 0.72f;
+      g_fog_strength = 0.38f;
+      g_show_sun = 1;
+      g_show_moon = 0;
+      break;
+  }
+}
+
+static const char *speed_mode_label(SpeedMode mode) {
+  switch (mode) {
+    case SPEED_HIGH:
+      return "HIGH";
+    case SPEED_SUPER_HIGH:
+      return "SUPH";
+    case SPEED_SUPER_LOW:
+      return "SUPL";
+    case SPEED_LOW:
+      return "LOW";
+    default:
+      return "NORM";
+  }
+}
+
+static const char *lighting_mode_label(LightingMode mode) {
+  switch (mode) {
+    case LIGHT_EVENING:
+      return "EVEN";
+    case LIGHT_NIGHT:
+      return "NIGHT";
+    case LIGHT_LATE_NIGHT:
+      return "LATE";
+    case LIGHT_EARLY_MORN:
+      return "EARLY";
+    case LIGHT_MORNING:
+      return "MORN";
+    default:
+      return "DAY";
+  }
 }
 
 static int hash_u32(uint32_t id) {
@@ -498,9 +706,9 @@ static void clear_framebuffer(Framebuffer *fb) {
     float curve = t * t * (3.0f - 2.0f * t);
     uint32_t row;
     if (curve < 0.55f) {
-      row = lerp_color(SKY_TOP, SKY_MID, curve / 0.55f);
+      row = lerp_color(g_sky_top, g_sky_mid, curve / 0.55f);
     } else {
-      row = lerp_color(SKY_MID, SKY_HORIZON, (curve - 0.55f) / 0.45f);
+      row = lerp_color(g_sky_mid, g_sky_horizon, (curve - 0.55f) / 0.45f);
     }
     uint32_t *line = fb->pixels + y * fb->width;
     for (x = 0; x < fb->width; x++) {
@@ -595,7 +803,7 @@ static void fill_triangle(Framebuffer *fb, ProjVert a, ProjVert b, ProjVert c,
 static void draw_billboard_disc(Framebuffer *fb, const CameraTransform *cam,
                                 const CamBasis *basis, Vec3 center,
                                 float worldRadius, float squashX,
-                                uint32_t color) {
+                                uint32_t color, ShadeLayer layer) {
   ViewVert v;
   ViewVert edgeX;
   ViewVert edgeY;
@@ -608,9 +816,17 @@ static void draw_billboard_disc(Framebuffer *fb, const CameraTransform *cam,
   int x, y;
   uint32_t shaded;
 
+  float ambient;
+  float diffuse;
+  float fogStrength;
+  uint32_t fogColor;
+  Vec3 light;
+
   if (worldRadius <= 0.0f || squashX <= 0.02f) {
     return;
   }
+
+  get_shade_params(layer, &ambient, &diffuse, &light, &fogColor, &fogStrength);
 
   v = world_to_view(center, cam, basis);
   if (v.z < NEAR_CLIP) {
@@ -641,7 +857,8 @@ static void draw_billboard_disc(Framebuffer *fb, const CameraTransform *cam,
   }
 
   depth = v.z;
-  shaded = apply_fog(shade_color(color, 1.05f), depth);
+  shaded = apply_fog_color(
+      shade_color(color, ambient + diffuse * 0.85f), depth, fogColor, fogStrength);
 
   minx = (int)floorf(p.x - rx);
   maxx = (int)ceilf(p.x + rx);
@@ -675,9 +892,9 @@ static void draw_billboard_disc(Framebuffer *fb, const CameraTransform *cam,
   }
 }
 
-static void draw_box(Framebuffer *fb, const CameraTransform *cam,
-                     const CamBasis *basis, Vec3 center, Vec3 half,
-                     uint32_t color) {
+static void draw_box_layer(Framebuffer *fb, const CameraTransform *cam,
+                           const CamBasis *basis, Vec3 center, Vec3 half,
+                           uint32_t color, ShadeLayer layer) {
   static const int faces[6][4] = {
       {0, 1, 3, 2}, /* -Z */
       {4, 6, 7, 5}, /* +Z */
@@ -691,8 +908,17 @@ static void draw_box(Framebuffer *fb, const CameraTransform *cam,
   };
   Vec3 corners[8];
   ViewVert view[8];
-  Vec3 light = v3_norm(vec3(0.35f, 0.85f, 0.25f));
+  float ambient;
+  float diffuse;
+  float fogStrength;
+  uint32_t fogColor;
+  Vec3 light;
   int i, f;
+
+  get_shade_params(layer, &ambient, &diffuse, &light, &fogColor, &fogStrength);
+  if (layer == SHADE_SCENE && g_scene_desaturate > 0.0f) {
+    color = desaturate_color(color, g_scene_desaturate);
+  }
 
   corners[0] = vec3(center.x - half.x, center.y - half.y, center.z - half.z);
   corners[1] = vec3(center.x + half.x, center.y - half.y, center.z - half.z);
@@ -725,14 +951,14 @@ static void draw_box(Framebuffer *fb, const CameraTransform *cam,
     if (facing <= 0.0f) {
       continue;
     }
-    intensity = 0.42f + 0.72f * maxf(0.0f, v3_dot(n, light));
+    intensity = ambient + diffuse * maxf(0.0f, v3_dot(n, light));
     shaded = shade_color(color, intensity);
     {
       Vec3 delta = v3_sub(faceCenter, cam->position);
       float depth =
           (float)sqrt((double)(delta.x * delta.x + delta.y * delta.y +
                                delta.z * delta.z));
-      shaded = apply_fog(shaded, depth);
+      shaded = apply_fog_color(shaded, depth, fogColor, fogStrength);
     }
 
     poly[0] = view[faces[f][0]];
@@ -759,6 +985,18 @@ static void draw_box(Framebuffer *fb, const CameraTransform *cam,
   }
 }
 
+static void draw_box(Framebuffer *fb, const CameraTransform *cam,
+                     const CamBasis *basis, Vec3 center, Vec3 half,
+                     uint32_t color) {
+  draw_box_layer(fb, cam, basis, center, half, color, SHADE_GAMEPLAY);
+}
+
+static void draw_box_scene(Framebuffer *fb, const CameraTransform *cam,
+                           const CamBasis *basis, Vec3 center, Vec3 half,
+                           uint32_t color) {
+  draw_box_layer(fb, cam, basis, center, half, color, SHADE_SCENE);
+}
+
 static void draw_building(Framebuffer *fb, const CameraTransform *cam,
                           const CamBasis *basis, float side, float z,
                           int seed) {
@@ -779,32 +1017,32 @@ static void draw_building(Framebuffer *fb, const CameraTransform *cam,
   int band;
   int win;
 
-  draw_box(fb, cam, basis, vec3(x, baseY, z), vec3(w * 0.5f, h * 0.5f, d * 0.5f),
+  draw_box_scene(fb, cam, basis, vec3(x, baseY, z), vec3(w * 0.5f, h * 0.5f, d * 0.5f),
            facade);
   for (band = 0; band < 5; band++) {
     float by = 1.4f + (float)band * (shape == 1 || shape == 4 ? 2.5f : 1.75f);
     if (by > h - 0.8f) {
       break;
     }
-    draw_box(fb, cam, basis, vec3(x, by, z),
+    draw_box_scene(fb, cam, basis, vec3(x, by, z),
              vec3(w * 0.46f, 0.18f, d * 0.46f), accent);
     for (win = 0; win < 3; win++) {
       float wx = x - w * 0.28f + (float)win * (w * 0.28f);
-      draw_box(fb, cam, basis, vec3(wx, by, z + side * d * 0.48f),
+      draw_box_scene(fb, cam, basis, vec3(wx, by, z + side * d * 0.48f),
                vec3(0.22f, 0.28f, 0.05f),
                shade_color(COL_TRAIN_WINDOW, 0.95f + (float)(win % 2) * 0.15f));
     }
   }
   if (seedPos % 2 == 0) {
-    draw_box(fb, cam, basis, vec3(x + side * 0.8f, h + 0.6f, z),
+    draw_box_scene(fb, cam, basis, vec3(x + side * 0.8f, h + 0.6f, z),
              vec3(0.55f, 0.7f, 0.55f), COL_WALL_TRIM);
   }
   if (seedPos % 3 == 0) {
-    draw_box(fb, cam, basis, vec3(x + side * -1.5f, 2.5f, z),
+    draw_box_scene(fb, cam, basis, vec3(x + side * -1.5f, 2.5f, z),
              vec3(1.4f, 0.1f, 0.7f), COL_AWNING);
   }
   if (seedPos % 4 == 0) {
-    draw_box(fb, cam, basis, vec3(x, h + 0.05f, z),
+    draw_box_scene(fb, cam, basis, vec3(x, h + 0.05f, z),
              vec3(w * 0.48f, 0.08f, d * 0.48f), accent);
   }
 }
@@ -836,11 +1074,19 @@ static void draw_sky_props(Framebuffer *fb, const CameraTransform *cam,
   int i;
   int side;
 
-  /* Sun high-right in the portrait sky, Subway Surfers noon look. */
-  draw_box(fb, cam, basis, vec3(camX + 10.0f, 22.0f, camZ - 48.0f),
-           vec3(2.8f, 2.8f, 0.4f), COL_SUN);
-  draw_box(fb, cam, basis, vec3(camX + 10.0f, 22.0f, camZ - 47.5f),
-           vec3(4.4f, 4.4f, 0.2f), COL_SUN_GLOW);
+  /* Sun or moon in the portrait sky. */
+  if (g_show_sun) {
+    draw_box_scene(fb, cam, basis, vec3(camX + 10.0f, 22.0f, camZ - 48.0f),
+             vec3(2.8f, 2.8f, 0.4f), COL_SUN);
+    draw_box_scene(fb, cam, basis, vec3(camX + 10.0f, 22.0f, camZ - 47.5f),
+             vec3(4.4f, 4.4f, 0.2f), COL_SUN_GLOW);
+  }
+  if (g_show_moon) {
+    draw_box_scene(fb, cam, basis, vec3(camX + 10.0f, 20.0f, camZ - 48.0f),
+             vec3(2.2f, 2.2f, 0.35f), 0xFFE8E8E8u);
+    draw_box_scene(fb, cam, basis, vec3(camX + 10.0f, 20.0f, camZ - 47.6f),
+             vec3(3.6f, 3.6f, 0.18f), 0xFF8A8A8Au);
+  }
 
   for (c = 0; c < 8; c++) {
     float base = scroll - (float)c * 22.0f - 30.0f;
@@ -848,11 +1094,12 @@ static void draw_sky_props(Framebuffer *fb, const CameraTransform *cam,
     float cx = ((float)(c % 5) - 2.0f) * 10.0f + state->player.position.x * 0.05f;
     float cy = 15.0f + (float)(c % 3) * 2.0f;
     float sx = 2.2f + (float)(c % 3) * 0.7f;
-    draw_box(fb, cam, basis, vec3(cx, cy, cz), vec3(sx, 0.7f, 1.0f), COL_CLOUD);
-    draw_box(fb, cam, basis, vec3(cx - sx * 0.55f, cy - 0.15f, cz),
-             vec3(sx * 0.55f, 0.55f, 0.85f), COL_CLOUD);
-    draw_box(fb, cam, basis, vec3(cx + sx * 0.5f, cy + 0.1f, cz),
-             vec3(sx * 0.45f, 0.5f, 0.8f), COL_CLOUD);
+    uint32_t cloudCol = g_show_moon ? 0xFF3A3A3Au : COL_CLOUD;
+    draw_box_scene(fb, cam, basis, vec3(cx, cy, cz), vec3(sx, 0.7f, 1.0f), cloudCol);
+    draw_box_scene(fb, cam, basis, vec3(cx - sx * 0.55f, cy - 0.15f, cz),
+             vec3(sx * 0.55f, 0.55f, 0.85f), cloudCol);
+    draw_box_scene(fb, cam, basis, vec3(cx + sx * 0.5f, cy + 0.1f, cz),
+             vec3(sx * 0.45f, 0.5f, 0.8f), cloudCol);
   }
 
   for (i = 0; i < 10; i++) {
@@ -863,7 +1110,7 @@ static void draw_sky_props(Framebuffer *fb, const CameraTransform *cam,
       uint32_t facade = BUILDING_PALETTE[(i + (side > 0 ? 4 : 0)) % 9];
       float tall = (i % 3 == 0) ? 1.55f : 1.15f + (float)(i % 4) * 0.12f;
       float h = 8.0f * tall;
-      draw_box(fb, cam, basis,
+      draw_box_scene(fb, cam, basis,
                vec3(sx * (11.2f + (float)(i % 4) * 0.9f),
                     4.0f + (float)(i % 5) * 0.7f, cz),
                vec3(2.2f, h * 0.5f, 3.0f), facade);
@@ -903,19 +1150,19 @@ static void draw_ground(Framebuffer *fb, const CameraTransform *cam,
 
     for (side = -1; side <= 1; side += 2) {
       float sx = (float)side;
-      draw_box(fb, cam, basis, vec3(sx * 5.85f, 0.22f, zMid),
+      draw_box_scene(fb, cam, basis, vec3(sx * 5.85f, 0.22f, zMid),
                vec3(1.7f, 0.35f, halfLen), COL_PLATFORM);
-      draw_box(fb, cam, basis, vec3(sx * 5.85f, 0.58f, zMid),
+      draw_box_scene(fb, cam, basis, vec3(sx * 5.85f, 0.58f, zMid),
                vec3(1.675f, 0.04f, halfLen), COL_PLATFORM_TOP);
-      draw_box(fb, cam, basis, vec3(sx * 4.35f, 0.62f, zMid),
+      draw_box_scene(fb, cam, basis, vec3(sx * 4.35f, 0.62f, zMid),
                vec3(0.14f, 0.07f, halfLen), COL_PLATFORM_EDGE);
-      draw_box(fb, cam, basis, vec3(sx * 4.55f, 0.52f, zMid),
+      draw_box_scene(fb, cam, basis, vec3(sx * 4.55f, 0.52f, zMid),
                vec3(0.08f, 0.05f, halfLen), COL_PLATFORM_EDGE);
-      draw_box(fb, cam, basis, vec3(sx * 7.35f, 2.0f, zMid),
+      draw_box_scene(fb, cam, basis, vec3(sx * 7.35f, 2.0f, zMid),
                vec3(0.225f, 2.1f, halfLen * 0.98f), COL_WALL);
-      draw_box(fb, cam, basis, vec3(sx * 7.35f, 0.65f, zMid),
+      draw_box_scene(fb, cam, basis, vec3(sx * 7.35f, 0.65f, zMid),
                vec3(0.24f, 0.14f, halfLen * 0.98f), COL_WALL_TRIM);
-      draw_box(fb, cam, basis, vec3(sx * 7.35f, 4.05f, zMid),
+      draw_box_scene(fb, cam, basis, vec3(sx * 7.35f, 4.05f, zMid),
                vec3(0.28f, 0.11f, halfLen * 0.98f), COL_WALL_CAP);
     }
 
@@ -958,9 +1205,9 @@ static void draw_ground(Framebuffer *fb, const CameraTransform *cam,
       float sx = (float)side;
       uint32_t board =
           ((cell + side) & 1) == 0 ? COL_BILLBOARD : COL_BILLBOARD_ALT;
-      draw_box(fb, cam, basis, vec3(sx * 7.55f, 2.35f, bz),
+      draw_box_scene(fb, cam, basis, vec3(sx * 7.55f, 2.35f, bz),
                vec3(0.06f, 1.0f, 1.1f), COL_BILLBOARD_FRAME);
-      draw_box(fb, cam, basis, vec3(sx * 7.62f, 2.35f, bz),
+      draw_box_scene(fb, cam, basis, vec3(sx * 7.62f, 2.35f, bz),
                vec3(0.05f, 0.9f, 0.95f), board);
     }
   }
@@ -1493,9 +1740,12 @@ static void draw_entity(Framebuffer *fb, const CameraTransform *cam,
         float bobY = sinf(time * 5.0f + e->positionZ) * 0.08f;
         Vec3 center = vec3(b.center.x, b.center.y + bobY, b.center.z);
         /* Round spinning coin: rim → body → bright core */
-        draw_billboard_disc(fb, cam, basis, center, 0.38f, squash, COL_COIN_RIM);
-        draw_billboard_disc(fb, cam, basis, center, 0.32f, squash, COL_COIN);
-        draw_billboard_disc(fb, cam, basis, center, 0.14f, squash, COL_COIN_CORE);
+        draw_billboard_disc(fb, cam, basis, center, 0.38f, squash, COL_COIN_RIM,
+                            SHADE_GAMEPLAY);
+        draw_billboard_disc(fb, cam, basis, center, 0.32f, squash, COL_COIN,
+                            SHADE_GAMEPLAY);
+        draw_billboard_disc(fb, cam, basis, center, 0.14f, squash, COL_COIN_CORE,
+                            SHADE_GAMEPLAY);
       }
       break;
 
@@ -1524,25 +1774,25 @@ static void draw_entity(Framebuffer *fb, const CameraTransform *cam,
     case ENTITY_DECORATION: {
       float x = (float)e->lane * (GAME_CONFIG.laneWidth * 2.45f);
       if (e->style == DECOR_LAMP) {
-        draw_box(fb, cam, basis, vec3(x, 1.55f, e->positionZ),
+        draw_box_scene(fb, cam, basis, vec3(x, 1.55f, e->positionZ),
                  vec3(0.1f, 1.7f, 0.1f), COL_LAMP);
-        draw_box(fb, cam, basis, vec3(x, 3.25f, e->positionZ),
+        draw_box_scene(fb, cam, basis, vec3(x, 3.25f, e->positionZ),
                  vec3(0.28f, 0.28f, 0.28f), COL_LAMP_GLOW);
-        draw_box(fb, cam, basis, vec3(x + 0.22f, 2.4f, e->positionZ),
+        draw_box_scene(fb, cam, basis, vec3(x + 0.22f, 2.4f, e->positionZ),
                  vec3(0.18f, 0.28f, 0.12f), COL_OVERHEAD_LIGHT);
       } else if (e->style == DECOR_SIGN) {
         uint32_t panel =
             (hash_u32(e->id) % 2 == 0) ? COL_SIGN : COL_SIGN_ALT;
-        draw_box(fb, cam, basis, vec3(x, 1.55f, e->positionZ),
+        draw_box_scene(fb, cam, basis, vec3(x, 1.55f, e->positionZ),
                  vec3(0.09f, 1.55f, 0.09f), COL_LAMP);
-        draw_box(fb, cam, basis, vec3(x, 3.1f, e->positionZ),
+        draw_box_scene(fb, cam, basis, vec3(x, 3.1f, e->positionZ),
                  vec3(0.08f, 0.55f, 0.9f), COL_BILLBOARD_FRAME);
-        draw_box(fb, cam, basis, vec3(x + 0.05f, 3.1f, e->positionZ),
+        draw_box_scene(fb, cam, basis, vec3(x + 0.05f, 3.1f, e->positionZ),
                  vec3(0.06f, 0.48f, 0.8f), panel);
       } else {
-        draw_box(fb, cam, basis, vec3(x, 2.0f, e->positionZ),
+        draw_box_scene(fb, cam, basis, vec3(x, 2.0f, e->positionZ),
                  vec3(0.375f, 2.2f, 0.375f), COL_PILLAR);
-        draw_box(fb, cam, basis, vec3(x, 4.15f, e->positionZ),
+        draw_box_scene(fb, cam, basis, vec3(x, 4.15f, e->positionZ),
                  vec3(0.42f, 0.12f, 0.42f), COL_WALL_CAP);
       }
       break;
@@ -1753,7 +2003,7 @@ static void draw_hud(Framebuffer *fb, const GameState *state) {
   if (g_show_cheats) {
     int cheatScale = 2;
     int cheatLineH = (7 + 1) * cheatScale + 8;
-    int cheatPanelH = cheatLineH * 6 + 10;
+    int cheatPanelH = cheatLineH * 7 + 10;
     int cheatPanelW = fb->width < 520 ? 190 : 230;
 
     fill_rect_hud(fb, 8, 108, 8 + cheatPanelW, 108 + cheatPanelH, COL_HUD_PANEL);
@@ -1766,9 +2016,10 @@ static void draw_hud(Framebuffer *fb, const GameState *state) {
     draw_text(fb, 22, y, line,
               state->cheats.immortal ? COL_HUD_GOLD : COL_HUD, cheatScale);
     y += cheatLineH;
-    sprintf(line, "2 MAXSPD %s", state->cheats.maxSpeed ? "ON" : "OFF");
+    sprintf(line, "2 SPEED %s", speed_mode_label(state->cheats.speedMode));
     draw_text(fb, 22, y, line,
-              state->cheats.maxSpeed ? COL_HUD_GOLD : COL_HUD, cheatScale);
+              state->cheats.speedMode != SPEED_NORMAL ? COL_HUD_GOLD : COL_HUD,
+              cheatScale);
     y += cheatLineH;
     sprintf(line, "3 FLY %s", state->cheats.fly ? "ON" : "OFF");
     draw_text(fb, 22, y, line,
@@ -1781,6 +2032,12 @@ static void draw_hud(Framebuffer *fb, const GameState *state) {
     sprintf(line, "5 NO JET %s", state->cheats.noBoost ? "ON" : "OFF");
     draw_text(fb, 22, y, line,
               state->cheats.noBoost ? COL_HUD_GOLD : COL_HUD, cheatScale);
+    y += cheatLineH;
+    sprintf(line, "6 LIGHT %s", lighting_mode_label(state->cheats.lightingMode));
+    draw_text(fb, 22, y, line,
+              state->cheats.lightingMode != LIGHT_DAY ? COL_HUD_GOLD
+                                                           : COL_HUD,
+              cheatScale);
   }
 
   if (state->muted) {
@@ -1794,6 +2051,7 @@ void render_init(void) {
   g_zbuf_w = 0;
   g_zbuf_h = 0;
   g_show_cheats = 0;
+  apply_lighting_mode(LIGHT_DAY);
 }
 
 void render_toggle_cheat_overlay(void) {
@@ -1811,6 +2069,7 @@ void render_frame(Framebuffer *fb, GameState *state, float dt) {
   }
 
   ensure_zbuf(fb->width, fb->height);
+  apply_lighting_mode(state->cheats.lightingMode);
   clear_framebuffer(fb);
 
   if (!g_cam_ready) {

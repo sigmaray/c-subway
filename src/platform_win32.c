@@ -94,7 +94,7 @@ static void handle_vk(WPARAM vk, InputState *input) {
       break;
     case '2':
     case VK_NUMPAD2:
-      push_cheat(input, CHEAT_MAX_SPEED);
+      push_cheat(input, CHEAT_CYCLE_SPEED);
       break;
     case '3':
     case VK_NUMPAD3:
@@ -107,6 +107,10 @@ static void handle_vk(WPARAM vk, InputState *input) {
     case '5':
     case VK_NUMPAD5:
       push_cheat(input, CHEAT_NO_BOOST);
+      break;
+    case '6':
+    case VK_NUMPAD6:
+      push_cheat(input, CHEAT_CYCLE_LIGHTING);
       break;
     default:
       break;
